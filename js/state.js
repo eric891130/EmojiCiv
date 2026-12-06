@@ -14,12 +14,37 @@ function getAudioCtx() {
   return audioCtx;
 }
 
+const SEQUENCES = {
+  turn:     { wave: 'sine',     vol: 0.12, notes: [[392, 0, 0.14], [523.25, 0.1, 0.22]] },                                   // 結束回合：兩音上行
+  research: { wave: 'triangle', vol: 0.12, notes: [[523.25, 0, 0.14], [659.25, 0.1, 0.14], [783.99, 0.2, 0.14], [1046.5, 0.3, 0.3]] }, // 研究完成：琶音上行
+  event:    { wave: 'sine',     vol: 0.13, notes: [[587.33, 0, 0.3], [440, 0.18, 0.4]] },                                    // 隨機事件：提示鈴
+  draw:     { wave: 'triangle', vol: 0.09, notes: [[880, 0, 0.06], [1174.66, 0.05, 0.09]] },                                // 抽牌：短促輕響
+  buy:      { wave: 'sine',     vol: 0.1,  notes: [[783.99, 0, 0.08], [1174.66, 0.07, 0.2]] },                               // 購買：叮噹
+  move:     { wave: 'square',   vol: 0.04, notes: [[196, 0, 0.05], [220, 0.06, 0.05]] },                                    // 單位移動：腳步
+  victory:  { wave: 'triangle', vol: 0.14, notes: [[523.25, 0, 0.18], [659.25, 0.16, 0.18], [783.99, 0.32, 0.18], [1046.5, 0.48, 0.5], [783.99, 0.48, 0.5], [659.25, 0.48, 0.5]] }, // 勝利：和弦收尾
+};
+
 export function playSound(type) {
   if(!soundEnabled) return;
   const ctx = getAudioCtx();
   if(!ctx) return;
   if(ctx.state === 'suspended') ctx.resume();
   try {
+    // 多音節的音效：[頻率, 開始秒數, 長度秒數]，由一串短音組成
+    const seq = SEQUENCES[type];
+    if(seq) {
+      const t0 = ctx.currentTime;
+      seq.notes.forEach(([f, at, len]) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = seq.wave; o.connect(g); g.connect(ctx.destination);
+        o.frequency.setValueAtTime(f, t0 + at);
+        g.gain.setValueAtTime(0.0001, t0 + at);
+        g.gain.exponentialRampToValueAtTime(seq.vol, t0 + at + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
+        o.start(t0 + at); o.stop(t0 + at + len + 0.02);
+      });
+      return;
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain); gain.connect(ctx.destination);

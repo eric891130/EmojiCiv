@@ -62,9 +62,10 @@ export function createGameState({ board, mapSeed, unlockedTechs, unlockedCulture
   const cities = [createCity(CAPITAL_ID)];
   seedLegacyWorkers(cities, board);
   return {
-    turn: 1, gold: 5, faith: 10,
+    turn: 1, gold: 30, faith: 0,
     cities,     // 目前只有首都一座城市
-    units: [], selectedUnitId: null,
+    units: startCenter ? [{ id: 'scout-start', type: 'scout', cityId: CAPITAL_ID, x: startCenter.x, y: startCenter.y, movesLeft: UNIT_TYPES.scout.movement, destination: null }] : [],   // 開局就有一名斥候
+    selectedUnitId: null,
     activeCityId: CAPITAL_ID,
     bonusScore: zeroScores(), scores: zeroScores(),
     unlockedAchievements: [], achievementScore: 0,

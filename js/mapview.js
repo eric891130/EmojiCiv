@@ -19,6 +19,16 @@ export const ZOOM_LEVELS = [
 ];
 
 const view = { board: null, level: 0, x0: 0, y0: 0 };
+// 縮放的中心：有選取單位 / 格子就以它為中心，沒有才用目前畫面中心（由 render.js 設定）
+let focusFn = null;
+export function setFocusProvider(fn){ focusFn = fn; }
+// 檔位是否已解鎖（由 render.js 依科技 / 文化設定）；詳細檔位永遠可用
+let unlockCheck = () => true;
+export function setZoomUnlockCheck(fn){ unlockCheck = fn; }
+export const isLevelUnlocked = index => {
+  const z = availableLevels()[index];
+  return !!z && (z.detail === 'full' || unlockCheck(z.detail));
+};
 let onChange = null;
 export function setViewChangeHandler(fn){ onChange = fn; }
 const notify = () => { if(onChange) onChange(); };
@@ -32,6 +42,7 @@ const windowSize = () => Math.min(SIZE, availableLevels()[clamp(view.level, 0, a
 function clampView(){
   const levels = availableLevels();
   view.level = clamp(view.level, 0, levels.length - 1);
+  while(view.level > 0 && !isLevelUnlocked(view.level)) view.level--;   // 檔位被鎖住（例如讀到較早的存檔）就退回已解鎖的檔位
   const w = windowSize();
   view.x0 = clamp(Math.round(view.x0), 0, SIZE - w);
   view.y0 = clamp(Math.round(view.y0), 0, SIZE - w);
@@ -60,22 +71,38 @@ export function centerOn(x, y, shouldNotify = true){
   if(shouldNotify) notify();
 }
 export function setLevel(level, shouldNotify = true){
+  if(!isLevelUnlocked(level)) return false;
   const w = windowSize();
-  const cx = view.x0 + w / 2, cy = view.y0 + w / 2;      // 以目前畫面中心為基準縮放
+  let cx = view.x0 + w / 2, cy = view.y0 + w / 2;      // 預設以目前畫面中心為基準縮放
+  const focus = focusFn?.();
+  if(focus){ cx = focus.x + 0.5; cy = focus.y + 0.5; }   // 有選取東西就以它為中心
   view.level = level;
   clampView();
   const nw = windowSize();
   view.x0 = cx - nw / 2; view.y0 = cy - nw / 2;
   clampView();
   if(shouldNotify) notify();
+  return true;
 }
-export function zoomBy(delta){ setLevel(clamp(view.level + delta, 0, availableLevels().length - 1)); }
+export function zoomBy(delta){
+  // 往放大 / 縮小的方向找下一個已解鎖的檔位
+  const step = Math.sign(delta) || 1;
+  for(let i = view.level + step; i >= 0 && i < availableLevels().length; i += step){
+    if(isLevelUnlocked(i)){ setLevel(i); return; }
+  }
+}
 // 平移：dx / dy 以「目前畫面寬度的比例」計算（1 = 整個畫面）
 export function panBy(dx, dy, shouldNotify = true){
   const w = windowSize();
   view.x0 += dx * w; view.y0 += dy * w;
   clampView();
   if(shouldNotify) notify();
+}
+// 方向按鈕 / 方向鍵：一次移動一格（順便對齊整數格）
+export function stepCells(dx, dy){
+  view.x0 = Math.round(view.x0) + dx; view.y0 = Math.round(view.y0) + dy;
+  clampView();
+  notify();
 }
 export function panByCells(dx, dy){
   view.x0 += dx; view.y0 += dy;
@@ -186,6 +213,16 @@ export function drawMap(canvas, vp, data){
     for(let y = vp.y0; y < vp.y0 + vp.w; y++) for(let x = vp.x0; x < vp.x0 + vp.w; x++){
       const c = at(x, y);
       if(c && data.valid(c)) ctx.strokeRect(X(x) + 1, Y(y) + 1, cell - 2, cell - 2);
+    }
+  }
+  // 7) 戰爭迷霧：未探索蓋成近乎全黑（連單位以外的資訊都看不到），已探索但看不到的略微變暗
+  if(data.fogOf){
+    for(let y = vp.y0; y < vp.y0 + vp.w; y++) for(let x = vp.x0; x < vp.x0 + vp.w; x++){
+      const c = at(x, y); if(!c) continue;
+      const level = data.fogOf(c);
+      if(level === 2) continue;
+      ctx.fillStyle = level === 0 ? '#070b10' : 'rgba(7,11,16,.5)';
+      ctx.fillRect(X(x), Y(y), Math.ceil(cell), Math.ceil(cell));
     }
   }
   const sel = data.inspected;

@@ -4,6 +4,7 @@ import { state, message, playSound } from './state.js';
 import { updateDynamicTreeCosts,TECH_TREE, CULTURE_TREE } from './config.js';
 import { availableCardPool} from './game.js';
 import { describeTreeNode } from './effects.js';
+import { showToast, pulseElement } from './anim.js';
 import { layoutTree, edgePath } from './treeLayout.js';
 
 const $ = id => document.getElementById(id);
@@ -208,8 +209,12 @@ export function unlockSelectedNode(kind, onDone) {
   updateDynamicTreeCosts(TECH_TREE, state.unlockedTechs);
   updateDynamicTreeCosts(CULTURE_TREE, state.unlockedCultures);
 
-  playSound('win');
+  playSound('research');
   message(`${meta.successText}：${node.name}！`, false, true);
   closeTreeModal(kind);
   if(onDone) onDone();
+
+  // 解鎖動畫：節點發出光圈，並跳出「獲得了什麼」的提示
+  pulseElement(document.getElementById(`${meta.prefix}-node-${id}`), kind === 'tech' ? '#86c8f4' : '#c084fc');
+  showToast(`<b>${node.icon || meta.icon} 解鎖「${node.name}」</b><div class="small" style="margin-top:2px">${describeTreeNode(node)}</div>`, { color: kind === 'tech' ? '#86c8f4' : '#c084fc', icon: meta.icon, ms: 3000 });
 }

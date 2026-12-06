@@ -150,10 +150,23 @@ export const TREE_EFFECT_TYPES = {
   unlockUnit:    { title: '解鎖可生產的單位', needs: ['target'], optional: [] },
   buildingBonus:  { title: '指定建築類型的加成（正值依工作人口；負值固定）', needs: ['output', 'amount'], optional: ['target', 'targetType'] },
   unitWaterCrossing: { title: '單位可穿越水域（每格水域消耗 2 移動力）', needs: [], optional: [] },
-  effectBoost:    { title: '強化指定建築或類型的某種效果', needs: ['effectType', 'amount'], optional: ['target', 'targetType'] }
+  effectBoost:    { title: '強化指定建築或類型的某種效果', needs: ['effectType', 'amount'], optional: ['target', 'targetType'] },
+  unlockZoom:     { title: '解鎖地圖縮放檔位', needs: ['detail'], optional: [] },
+  terrainCap:     { title: '提高指定建築的地形加成上限（格數）', needs: ['amount'], optional: ['target', 'targetType'] }
 };
 
 export const TREES = [TECH_TREE, CULTURE_TREE];
+
+// ---------- 地形加成上限 ----------
+// 相鄰地形 / 地貌 / 河流加成沒寫 cap 時，預設最多算 TERRAIN_CAP_BASE 格；
+// 科技 / 文化的 terrainCap 效果可以替指定建築提高這個上限。效果上有明寫 cap 的維持原值。
+export const TERRAIN_CAP_BASE = 3;
+const TERRAIN_EFFECTS = new Set(['adjacentLandform', 'adjacentBiome', 'adjacentRiver']);
+export function terrainCapFor(cardId, e, tree = activeTreeEffects()){
+  if(e.cap !== undefined) return e.cap;
+  return TERRAIN_CAP_BASE + tree.filter(t => t.type === 'terrainCap' && matchesTarget(cardId, t.target, t.targetType)).reduce((sum, t) => sum + t.amount, 0);
+}
+const effectCap = (cardId, e, tree) => TERRAIN_EFFECTS.has(e.type) ? terrainCapFor(cardId, e, tree) : e.cap;
 export function activeTreeEffects(){
   const out = [];
   for(const tree of TREES) for(const id in tree){
@@ -217,6 +230,16 @@ export function describeTreeEffect(e) {
       return `強化 ${targetName} 的「${effectTitle}」效果 ${sign}${e.amount}`;
     }
 
+    case 'unlockZoom': {
+      const names = { icons: '近景（一次 24 格）', blocks: '遠景（一次 50 格）', colors: '全圖（一次 100 格）' };
+      return `解鎖地圖縮放檔位：${names[e.detail] || e.detail}`;
+    }
+
+    case 'terrainCap': {
+      const names = targetList(e.target).map(id => (CARDS[id] ? `${CARDS[id].emoji} ${CARDS[id].name}` : id)).join('、');
+      return `${names} 的地形加成上限 +${e.amount} 格`;
+    }
+
     case 'unlockUnit': {
       const unit = UNIT_TYPES[e.target];
       const name = unit ? `<span class="tree-building-link" data-target="unit:${e.target}">${unit.emoji} ${unit.name}</span>` : e.target;
@@ -273,7 +296,8 @@ export function computeCellStats(board){
       const spec = EFFECT_TYPES[e.type];
       if(!spec || spec.phase !== 'own') continue;
       let n = spec.count(e, c);
-      if(spec.counted && e.cap !== undefined) n = Math.min(e.cap, n);
+      const cap = spec.counted ? effectCap(c.building, e, tree) : undefined;
+      if(cap !== undefined) n = Math.min(cap, n);
       const amount = e.amount + boostFor(c.building, e.type);
       c.stats[e.output] += n * amount * effectFactor(c, e.output, amount);
     }
@@ -332,22 +356,41 @@ function joinParts(parts){
   }
   return out.join('、');
 }
-export function describeEffects(effects){
+export function describeEffects(effects, cardId){
   const groups = new Map();   // 條件相同的效果合併成一句
+  const tree = activeTreeEffects();
   for(const e of effects || []){
     const spec = EFFECT_TYPES[e.type];
     if(!spec) continue;
-    const cond = spec.cond(e);
+    const cond = spec.cond(TERRAIN_EFFECTS.has(e.type) ? { ...e, cap: terrainCapFor(cardId, e, tree) } : e);
     if(!groups.has(cond)) groups.set(cond, []);
     groups.get(cond).push(resultPart(e, spec));
   }
   if(!groups.size) return '（沒有效果）';
   return [...groups].map(([cond, parts]) => cond ? `${cond}，${joinParts(parts)}` : joinParts(parts)).join('；') + '。';
 }
+// 已解鎖的科技 / 文化中，作用在這張卡上的加成：[{ node, effect }]
+function treeBonusesFor(cardId){
+  const out = [];
+  for(const tree of TREES) for(const id in tree){
+    const node = tree[id];
+    if(!node.unlocked) continue;
+    for(const e of node.effects || []){
+      if((e.type === 'buildingBonus' || e.type === 'effectBoost') && matchesTarget(cardId, e.target, e.targetType)) out.push({ node, effect: e });
+    }
+  }
+  return out;
+}
+
 export function describeCard(card){
-  // 1. 取得原本的效果說明
-  let desc = card.desc || describeEffects(card.effects);
-  
+  const cardId = Object.keys(CARDS).find(id => CARDS[id] === card);
+  const tree = cardId ? treeBonusesFor(cardId) : [];
+  const boosts = tree.filter(t => t.effect.type === 'effectBoost');
+  // 1. 效果說明：沒有自訂 desc 時，直接用「加上科技 / 文化強化後」的數值產生
+  const boostOf = type => boosts.filter(t => t.effect.effectType === type).reduce((sum, t) => sum + t.effect.amount, 0);
+  const boosted = (card.effects || []).map(e => boostOf(e.type) ? { ...e, amount: e.amount + boostOf(e.type) } : e);
+  let desc = card.desc || describeEffects(boosted, cardId);
+
   // 2. 如果有設定 preserveForest，就自動加上說明文字
   if (card.preserveForest) {
     // 移除結尾的句號，改用分號串接，看起來更自然
@@ -357,6 +400,22 @@ export function describeCard(card){
       desc += '；建造時保留森林。';
     }
   }
-  
+
+  // 3. 已解鎖科技 / 文化帶來的加成（解鎖後卡牌描述會自動更新）
+  if(tree.length){
+    // 同一種產出 / 同一種效果的加成合併成一句，後面列出來源節點
+    const groups = new Map();
+    for(const { node, effect: e } of tree){
+      const k = e.type === 'effectBoost' ? `boost:${e.effectType}` : `bonus:${e.output}:${e.amount < 0}`;
+      if(!groups.has(k)) groups.set(k, { e, amount: 0, names: [] });
+      const g = groups.get(k); g.amount += e.amount; g.names.push(node.name);
+    }
+    const lines = [...groups.values()].map(({ e, amount, names }) => {
+      if(e.type === 'effectBoost') return `${EFFECT_TYPES[e.effectType]?.title || e.effectType} ${signed(amount)}${card.desc ? '' : '（已計入上方數值）'}（${names.join('、')}）`;
+      const o = OUTPUTS[e.output];
+      return `每回合額外 ${signed(amount)} ${o ? o.label : e.output}${amount < 0 ? '（固定值）' : ''}（${names.join('、')}）`;
+    });
+    desc += `<span class="card-tree-bonus" style="display:block;margin-top:3px;color:var(--green)">🔬 科技／文化加成：${lines.join('；')}</span>`;
+  }
   return desc;
 }

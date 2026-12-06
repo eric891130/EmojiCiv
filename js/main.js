@@ -2,21 +2,23 @@ import { state, setState, soundEnabled, setSoundEnabled, playSound, message } fr
 import { HAND_LIMIT, LANDFORM_NAMES, BIOME_NAMES, CARDS, OUTPUTS, BASE_PER_TURN, TECH_TREE, CULTURE_TREE, MISSION_POOL, EVENT_POOL, cardPool, MAX_TURNS, VERSION, RARITY_CONFIG, updateDynamicTreeCosts, setMapSize, DEFAULT_MAP_SIZE} from './config.js';
 import { rand, calculate, terrainMap, terrainMapAsync, createGameState, availableCardPool, shuffle, drawFromDeck, makeCardOffers, refreshCardShop, calculateTotalScore, getScoreBreakdown, getRandomMissions, endTurn, placeCard, foundCity, demolishCell, previewPlacement, upgradeInspectedBuilding, upgradeTownCenter, queueBuildingConstruction, reorderCityProduction, queueCityUnit, moveSelectedUnitTo, changeBuildingWorkers, addLog } from './game.js';
 import { countBuilding, uniqueBuildingTypes } from './board.js';
+import { flashStats, showTurnBanner, confetti, showToast, glowElement } from './anim.js';
 import { claimMissionReward } from './missions.js';
 import { renderReligionTab, upgradeReligion, renameReligion, getReligion, religionName, religionLevel, equipAffix, unequipAffix } from './religion.js';
 import { activeCity, getCities, getCity, pickEventCity, cityOfCell, setActiveCity } from './cities.js';
-import { panView, zoomView, renderBoard, renderHand, renderMissions, focusProductionItem, updateAllTabNotifications, renderLog, renderBuildingInfo, renderProductionPanel, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, resetEncyclopediaFilters, } from './render.js';
+import { panView, zoomView, renderBoard, renderHand, renderMissions, focusProductionItem, updateAllTabNotifications, renderLog, renderBuildingInfo, renderProductionPanel, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, resetEncyclopediaFilters, setMerchantChoice } from './render.js';
 import { TREES, renderTree, openTreeModal, closeTreeModal, unlockSelectedNode } from './trees.js';
 import { writeSave, readSave, applySave } from './save.js';
 import { initKeyboard, SHORTCUT_LIST } from './keys.js';
 import { validateCards } from './validate.js';
 import { describeCard } from './effects.js';
 import { randomSeed, parseSeed } from './mapgen.js';
-import { UNIT_TYPES, setMerchantMode } from './units.js';
-import { renderVictoryTab, holdCultureFestival, victoryTitle, victoryText } from './victory.js';
+import { UNIT_TYPES, setMerchantMode, dispatchMerchant, cancelMerchantMission } from './units.js';
+import { renderVictoryTab, holdCultureFestival, victoryTitle, victoryText, techVictoryStatus, declareVictory } from './victory.js';
 import { updateAchievements, renderAchievements } from './achievements.js';
 import { setupUpgradeMap } from './upgradeMap.js';
 import { initDevMode } from './devmode.js';
+import { updateFog, isExplored } from './fog.js';
 
 const $ = id => document.getElementById(id);
 const configProblems = validateCards();
@@ -41,11 +43,16 @@ function render(){
   renderEpoch++;
   const newlyUnlocked = updateAchievements();
   if(newlyUnlocked.length) document.querySelector('.tab-btn[data-tab="achievements"]')?.classList.add('has-reward');
-  for(const achievement of newlyUnlocked){
+  newlyUnlocked.forEach((achievement, i) => {
     addLog(`🏆 解鎖成就「${achievement.title}」，獲得 ${achievement.points} 點成就得分！`);
-    playSound('win');
-  }
+    if(i < 3) showToast(`<b>解鎖成就：${achievement.title}</b><br>+${achievement.points} 成就得分`, { icon: '🏆', ms: 3500 });
+  });
+  if(newlyUnlocked.length > 3) showToast(`另外還解鎖了 ${newlyUnlocked.length - 3} 項成就，到「本局成就」查看`, { icon: '🏆', ms: 3500 });
+  if(newlyUnlocked.length){ playSound('win'); confetti(40); }
   calculate();
+  updateFog();   // 戰爭迷霧：依城市與單位位置更新可見範圍
+  // 科技勝利條件一達成就立刻獲勝，不用等到結束回合
+  const victoryNow = !state.gameOver && techVictoryStatus().ready && declareVictory('tech');
   renderStats();
   renderHand(onHandCardClick, render, onDiscardHandCard);
   $('drawBtn').disabled = state.gold < 3 || state.hand.length >= HAND_LIMIT || state.gameOver;
@@ -64,6 +71,7 @@ function render(){
 	case 'achievements': renderAchievements(); break;
 	case 'victory': renderVictoryTab(); break;
   }
+  if(victoryNow) showGameEnd();
 }
 
 // 頂部統計列：每次 render 都更新（內容很小）。科技點 / 文化點也在這裡更新，
@@ -102,6 +110,7 @@ function renderStats(){
   // 🌟 更新總積分與下一次目標門檻提示
   const totalScore = calculateTotalScore();
   $('scoreStat').textContent = totalScore;
+  flashStats(['goldStat', 'foodStat', 'populationStat', 'faithStat', 'techPointsHeaderStat', 'culturePointsHeaderStat', 'scoreStat'], state.board);
 
   const hintEl = $('scoreTargetHint');
   if (hintEl) {
@@ -113,7 +122,8 @@ function renderStats(){
 
 function renderCityTab(){
   const boardHint = $('cityBoardHint');
-  if(boardHint) boardHint.textContent = state.selectedUnitId
+  const selectedMerchant = UNIT_TYPES[(state.units || []).find(u => u.id === state.selectedUnitId)?.type]?.trade;
+  if(boardHint) boardHint.textContent = selectedMerchant ? '已選取商人：在右側面板選擇任務與目的地城市，虛線是自動規劃的路線。' : state.selectedUnitId
       ? '已選取單位：點擊棋盤格設定目的地；開拓者抵達未劃分的合適空地後，可在右側建立新城市。'
       : '城鎮中心等級決定城市範圍：Lv.1／2／3 分別為半徑 1／2／3 格；訓練開拓者後可派往未劃分土地建立新城市。';
   renderBoard(onBoardCellClick, onCellPointer, onCellLeave, boardIndicatorMode, onBoardCellContextMenu);
@@ -170,7 +180,7 @@ function renderTradeTab(){
     if(state.gold < price) return message('金幣不足。', true);
     state.gold -= price; state.hand.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), type:id });
     prices.cardOffers[slot] = null;
-    render(); message(`已購買 ${CARDS[id].name} 卡牌。`, false, true);
+    playSound('buy'); render(); message(`已購買 ${CARDS[id].name} 卡牌。`, false, true);
   }));
   content.querySelector('[data-refresh-card-shop]')?.addEventListener('click', () => {
     if(refreshCardShop()){
@@ -222,13 +232,22 @@ function onBoardCellClick(c, event){
 
       state.inspectedCell = { x:unit.x, y:unit.y };
       render();
-      message(`已選取${UNIT_TYPES[unit.type]?.name || '單位'}。點擊棋盤格設定目的地。`);
+      message(UNIT_TYPES[unit.type]?.trade ? `已選取${UNIT_TYPES[unit.type].name}。請在右側面板選擇任務與目的地城市，路線會自動規劃。` : `已選取${UNIT_TYPES[unit.type]?.name || '單位'}。點擊棋盤格設定目的地。`);
     }
     return;
   }
 
   if(state.selectedUnitId && !(state.units || []).some(item => item.id === state.selectedUnitId)){
     state.selectedUnitId = null;
+  }
+
+  // 戰爭迷霧：還沒探索的格子不能查看，派斥候過去看看
+  if(!isExplored(c)){
+    state.selectedUnitId = null;
+    state.inspectedCell = null;
+    render();
+    message('這裡還沒探索過。選取斥候後按右鍵設定目的地，就能揭開地圖。');
+    return;
   }
 
   // 點擊其他棋盤格時，解除單位選取
@@ -299,6 +318,7 @@ function onBoardCellContextMenu(cell, event){
   if(!unit) return;
   const result = moveSelectedUnitTo(unit.id, cell);
   state.inspectedCell = { x:unit.x, y:unit.y };
+  if(!result?.error) playSound('move');
   render();
   if(result?.error) message(result.error, true);
   else if(result && !result.events?.length) message(result.arrived ? '單位已抵達目的地。' : `單位已移動 ${result.moved} 格；將在後續回合繼續前往。`);
@@ -464,7 +484,7 @@ function openDeckModal() {
               <div style="font-size:13px; color:var(--text); font-weight:bold;">
                 ${cardData.name} <span style="font-size:10px; color:${rarityInfo.color};">[${rarityInfo.name}]</span>
               </div>
-              <div style="font-size:10px; color:var(--muted);">${cardData.type}建築 · 費用 ${cardData.cost.gold}◈${cardData.cost.pop > 0 ? ` · 每工作人口 ${cardData.cost.pop} 人口` : ''}</div>
+              <div style="font-size:10px; color:var(--muted);">${cardData.type}建築 · 費用 ${cardData.cost.gold}◈${cardData.cost.pop > 0 ? ` · 每工作人口 ${cardData.cost.pop}${OUTPUTS.population.icon}` : ''}</div>
             </div>
           </div>
           <div class="deck-card-desc">
@@ -531,6 +551,7 @@ $('deckModalConfirmBtn').addEventListener('click', () => $('deckModalBackdrop').
 
 // ===== 格子預覽：選牌後滑過格子，顯示「放在這裡會有什麼變化」=====
 function onCellPointer(c, ev){
+  if(!isExplored(c)){ hideCellTip(); tipKey = null; return; }
   const card = state.selected ? state.hand.find(h => h.id === state.selected) : null;
   if(!card || (c.building && c.building !== card.type)){ hideCellTip(); tipKey = null; return; }
   const key = `${renderEpoch}|${card.id}|${c.x},${c.y}`;
@@ -632,7 +653,7 @@ async function startGame(){
   }
 }
 function beginGame(startingBoard, mapSeed){
-  setState(createGameState({ board: startingBoard, mapSeed, unlockedTechs: initialTechs, unlockedCultures: initialCultures }));
+  setState(createGameState({ board: startingBoard, mapSeed, unlockedTechs: [...initialTechs], unlockedCultures: [...initialCultures] }));
 
   for(let id in TECH_TREE){ TECH_TREE[id].unlocked = initialTechs.includes(id);}
   for(let id in CULTURE_TREE){ CULTURE_TREE[id].unlocked = initialCultures.includes(id); }
@@ -655,6 +676,8 @@ function claimMission(instanceId) {
   const result = claimMissionReward(instanceId);
   if(!result) return message('尚未達成任務目標！', true);
   playSound('coin');
+  showToast(`<b>任務完成：${result.title}</b><br>${result.text}`, { icon: '📜', color: '#75d6a4', ms: 3000 });
+  confetti(24);
   message(`成功領取任務獎勵：${result.title}（${result.text}）！`, false, true);
   render();
 }
@@ -670,6 +693,7 @@ function checkRandomEvent() {
     $('eventModalTitle').textContent = `🏛️ 城市事件：${randomEvent.title}`;
     $('eventModalText').textContent = randomEvent.desc;
     $('eventModalBackdrop').classList.add('show');
+    playSound('event');
 
     addLog(`發生隨機事件：${randomEvent.title}`);
   }
@@ -721,13 +745,14 @@ function showGameEnd(){
     $('modalText').innerHTML = `<p style="margin:0 0 10px 0;">${victoryText(state.victory)}</p>` + breakdownHtml;
     
     $('modalBackdrop').classList.add('show');
+    playSound('victory');
 }
 
 $('endTurnBtn').addEventListener('click', () => {
   clearPendingDemolish();
   endTurn();
   if(state.gameOver) showGameEnd();
-  else checkRandomEvent(); // 檢查隨機事件
+  else { playSound('turn'); showTurnBanner(state.turn); checkRandomEvent(); } // 檢查隨機事件
   render();
 });
 
@@ -737,13 +762,38 @@ $('victoryContainer').addEventListener('click', event => {
   if(holdCultureFestival()){ playSound('win'); render(); showGameEnd(); }
 });
 
-// 商人：切換「賺金幣 / 運糧食」
+// 商人：出發前設定任務（模式 + 目的地城市），路線自動規劃
 $('buildingInfoContent').addEventListener('click', event => {
-  const button = event.target.closest('[data-merchant-mode]');
-  if(!button || !state.selectedUnitId) return;
-  const result = setMerchantMode(state.selectedUnitId, button.dataset.merchantMode);
-  if(result.error) message(result.error, true);
-  else render();
+  if(!state.selectedUnitId) return;
+  const modeBtn = event.target.closest('[data-merchant-mode]');
+  if(modeBtn){
+    const result = setMerchantMode(state.selectedUnitId, modeBtn.dataset.merchantMode);
+    if(result.error) message(result.error, true); else render();
+    return;
+  }
+  if(event.target.closest('[data-merchant-go]')){
+    const select = $('buildingInfoContent').querySelector('[data-merchant-target]');
+    const unit = (state.units || []).find(item => item.id === state.selectedUnitId);
+    const result = dispatchMerchant(state.selectedUnitId, Number(select?.value), unit?.mode === 'food' ? 'food' : 'gold');
+    if(result.error){ message(result.error, true); return; }
+    for(const text of result.events || []) addLog(text);
+    playSound('move');
+    state.inspectedCell = { x:result.unit.x, y:result.unit.y };
+    render();
+    message(result.events?.length ? result.events[result.events.length - 1] : `商人出發了，預計 ${result.preview.turns} 回合抵達。`, false, true);
+    return;
+  }
+  if(event.target.closest('[data-merchant-cancel]')){
+    const result = cancelMerchantMission(state.selectedUnitId);
+    if(result.error) message(result.error, true);
+    else { render(); message('已取消商人的任務，商人停在原地。'); }
+  }
+});
+$('buildingInfoContent').addEventListener('change', event => {
+  const select = event.target.closest('[data-merchant-target]');
+  if(!select || !state.selectedUnitId) return;
+  setMerchantChoice(state.selectedUnitId, select.value);
+  render();
 });
 
 $('drawBtn').addEventListener('click', () => {
@@ -751,6 +801,7 @@ $('drawBtn').addEventListener('click', () => {
   state.gold -= 3;
   let c = drawFromDeck();
   state.hand.push(c);
+  playSound('draw');
   render();
   message(`抽到 ${CARDS[c.type].name}。`, false, true);
 });
@@ -1063,6 +1114,10 @@ document.addEventListener('click', e => {
       playSound('upgrade');
       message(`${religionName(id)} 升級到 Lv.${religionLevel(id)}！`, false, true);
       addLog(`${religionName(id)} 升級到 Lv.${religionLevel(id)}。`);
+      render();
+      glowElement(document.querySelector(`.religion-upgrade-btn[data-religion="${id}"]`)?.parentElement?.parentElement || document.getElementById('religionContainer'));
+      showToast(`<b>${religionName(id)} 升級到 Lv.${religionLevel(id)}</b>`, { icon: '✨', color: '#d9a8ff', ms: 2500 });
+      return;
     } else message('信仰點不足，或已達目前最高等級。', true);
     render();
     return;
@@ -1070,7 +1125,7 @@ document.addEventListener('click', e => {
   const af = e.target.closest?.('.religion-affix-btn');
   if(af){
     if(af.dataset.action === 'on' ? !equipAffix(af.dataset.affix) : !unequipAffix(af.dataset.affix)) message('信仰點不足，或裝備欄位已滿。', true);
-    else playSound('upgrade');
+    else { playSound('upgrade'); const aid = af.dataset.affix, on = af.dataset.action === 'on'; render(); if(on) glowElement(document.querySelector(`.religion-affix-btn[data-affix="${aid}"]`)?.closest('div,li,article') || document.getElementById('religionContainer')); return; }
     render();
     return;
   }

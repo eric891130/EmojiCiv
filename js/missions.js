@@ -169,6 +169,7 @@ export function claimMissionReward(instanceId) {
     if (r.food) city.storedFood = Math.max(city.storedFood, Math.min(city.maxStoredFood || Infinity, city.storedFood + r.food));
     if (r.production) city.production = (Number(city.production) || 0) + r.production;
   }
+  state.stats = state.stats || {}; state.stats.missionsDone = (state.stats.missionsDone || 0) + 1;
   if (m.chain) { state.missionChains = state.missionChains || {}; state.missionChains[m.chain.id] = m.chain.index + 1; }
   replaceMission(index);
   return { title: m.title, text: rewardText(r), cityText: city && (r.food || r.production) ? `${cityLabel(city) || ''}` : '', city };

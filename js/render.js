@@ -4,12 +4,14 @@ import { SIZE, CARDS, LANDFORM_NAMES, BIOME_NAMES, SHOP_ITEMS, OUTPUTS, RARITY_C
 import { canPlace, canAffordAnywhere, isBuildingUnlocked, isWonderUnlocked, availableCardPool, availableWonders, wonderAlreadyStarted } from './game.js';
 import { countBuilding, uniqueBuildingTypes, hasRiver } from './board.js';
 import { missionProgress, missionTurnsLeft, rewardText } from './missions.js';
-import { describeCard, computeOnBuild } from './effects.js';
+import { describeCard, computeOnBuild, activeTreeEffects } from './effects.js';
 import { hasResearchableNodes } from './trees.js';
 import { constructionProductionCost, constructionTurns } from './production.js';
 import { workerCapacity, assignedWorkers, populationPerWorker, cityAssignedPopulation, cityUnassignedWorkers, maxAssignableWorkers } from './workers.js';
-import { UNIT_TYPES, MERCHANT_MODES, merchantMode, isUnitUnlocked, unitUnlockText, canFoundCityWithSettler, getUnitNextStep, getUnitPath } from './units.js';
-import { ZOOM_LEVELS, availableLevels, syncViewToBoard, getViewport, setViewChangeHandler, setLevel, zoomBy, panBy, panByCells, centerOn, drawMap, cellFromPointer } from './mapview.js';
+import { fogLevel } from './fog.js';
+import { detectBuildFx, playCellFx, slideUnits } from './anim.js';
+import { UNIT_TYPES, MERCHANT_MODES, merchantMode, isUnitUnlocked, unitUnlockText, canFoundCityWithSettler, getUnitNextStep, getUnitPath, merchantTargets, previewMerchantMission, unitRouteInfo } from './units.js';
+import { ZOOM_LEVELS, availableLevels, isLevelUnlocked, setFocusProvider, setZoomUnlockCheck, syncViewToBoard, getViewport, setViewChangeHandler, setLevel, zoomBy, panBy, panByCells, stepCells, centerOn, drawMap, cellFromPointer } from './mapview.js';
 
 const $ = id => document.getElementById(id);
 const CITY_COLORS = ['#ef4444', '#f97316', '#3b82f6', '#22c55e', '#a855f7', '#ec4899', '#111827', '#9ca3af', '#f8fafc'];
@@ -46,7 +48,14 @@ let lastBoardArgs = null;
 let boardResizeObserver = null;
 setViewChangeHandler(() => { if(lastBoardArgs) renderBoard(...lastBoardArgs); });
 
-export function renderBoard(onCellClick, onCellPointer, onCellLeave, displayMode = 'output', onCellContextMenu){
+export function renderBoard(...args){
+  renderBoardInner(...args);
+  // 建造 / 升級特效（與上次畫面比對，有變化的格子才播放）
+  const fx = detectBuildFx(state.board, id => CARDS[id]?.emoji);
+  if(fx.length) playCellFx(document.getElementById('board'), getViewport(), fx);
+  slideUnits(state.units || [], document.getElementById('board'), getViewport());
+}
+function renderBoardInner(onCellClick, onCellPointer, onCellLeave, displayMode = 'output', onCellContextMenu){
   const boardEl = document.getElementById('board');
   if (!boardEl) return;
   lastBoardArgs = [onCellClick, onCellPointer, onCellLeave, displayMode, onCellContextMenu];
@@ -98,6 +107,17 @@ export function renderBoard(onCellClick, onCellPointer, onCellLeave, displayMode
     })
       .map(([side]) => `<span class="city-boundary city-boundary-${side}" aria-hidden="true"></span>`).join('') : '';
     if(valid) b.setAttribute('data-ghost', CARDS[selCard.type].emoji);
+    const fog = fogLevel(c);
+    if(fog === 0){   // 戰爭迷霧：還沒探索過的格子只剩一塊黑色，看不到地形、河流與提示
+      b.className = `cell fog-unknown${isInspected ? ' inspected' : ''}`;
+      b.removeAttribute('title'); b.removeAttribute('data-ghost');
+      b.innerHTML = '';
+      b.addEventListener('click', event => { if(onCellClick) onCellClick(c, event); });
+      b.addEventListener('contextmenu', event => { if(onCellContextMenu) onCellContextMenu(c, event); else event.preventDefault(); });
+      el.appendChild(b);
+      return;
+    }
+    if(fog === 1) b.classList.add('fog-seen');
     
     let terrainIcon={plain:'·',hill:'⌁',water:'≈',mountain:'▲'}[c.landform] || '·';
     let biomeIcon={grassland:'🌱',forest:'🌲',desert:'🏜️',snow:'❄️',water:'🌊',wetland:'🌿'}[c.biome] || '';
@@ -172,7 +192,8 @@ function renderCanvasBoard(boardEl, vp, args){
     unitColor: u => UNIT_TYPES[u.type]?.color || '#fff',
     selectedUnitId: state.selectedUnitId,
     inspected: state.inspectedCell,
-    valid: selCard ? (c => canPlace(selCard, c)) : null
+    valid: selCard ? (c => canPlace(selCard, c)) : null,
+    fogOf: fogLevel
   };
   const redraw = () => drawMap(canvas, getViewport(), data);
   redraw();
@@ -246,21 +267,36 @@ function renderViewControls(vp){
   const levels = availableLevels();
   if(levels.length < 2){ box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
-  if(box.dataset.built !== `${SIZE}|${vp.level}`){
-    box.dataset.built = `${SIZE}|${vp.level}`;
-    box.innerHTML = levels.map((z, i) => `<button type="button" class="subtle view-level${i === vp.level ? ' active' : ''}" data-level="${i}" title="一次顯示 ${z.size}×${z.size} 格">${z.label}</button>`).join('') +
+  const lockKey = levels.map((z, i) => isLevelUnlocked(i) ? 1 : 0).join('');
+  if(box.dataset.built !== `${SIZE}|${vp.level}|${lockKey}`){
+    box.dataset.built = `${SIZE}|${vp.level}|${lockKey}`;
+    box.innerHTML = levels.map((z, i) => isLevelUnlocked(i)
+      ? `<button type="button" class="subtle view-level${i === vp.level ? ' active' : ''}" data-level="${i}" title="一次顯示 ${z.size}×${z.size} 格">${z.label}</button>`
+      : `<button type="button" class="subtle view-level locked" data-level="${i}" disabled title="尚未解鎖：${zoomUnlockText(z.detail)}">🔒 ${z.label}</button>`).join('') +
       `<span class="view-pan"><button type="button" class="subtle" data-pan="-1,0" title="向左 (←)">◀</button><button type="button" class="subtle" data-pan="0,-1" title="向上 (↑)">▲</button><button type="button" class="subtle" data-pan="0,1" title="向下 (↓)">▼</button><button type="button" class="subtle" data-pan="1,0" title="向右 (→)">▶</button><button type="button" class="subtle" data-home title="回到首都">⌂</button></span><span class="view-range" title="目前顯示的座標範圍">(<span id="viewRange"></span>)</span>`;
     box.onclick = ev => {
       const btn = ev.target.closest('button'); if(!btn) return;
       if(btn.dataset.level !== undefined) setLevel(Number(btn.dataset.level));
-      else if(btn.dataset.pan){ const [dx, dy] = btn.dataset.pan.split(',').map(Number); panBy(dx * 0.5, dy * 0.5); }
+      else if(btn.dataset.pan){ const [dx, dy] = btn.dataset.pan.split(',').map(Number); stepCells(dx, dy); }
       else if('home' in btn.dataset){ const c = state.board.find(x => x.building === 'town_center'); if(c) centerOn(c.x, c.y); }
     };
   }
   updateViewLabel();
 }
+// 縮放檔位：由科技 / 文化樹的 unlockZoom 效果解鎖；縮放以選取的單位 / 格子為中心
+setZoomUnlockCheck(detail => activeTreeEffects().some(e => e.type === 'unlockZoom' && e.detail === detail));
+setFocusProvider(() => {
+  const unit = (state.units || []).find(u => u.id === state.selectedUnitId);
+  if(unit) return { x: unit.x, y: unit.y };
+  return state.inspectedCell ? { x: state.inspectedCell.x, y: state.inspectedCell.y } : null;
+});
+function zoomUnlockText(detail){
+  for(const [kind, tree] of [['科技', TECH_TREE], ['文化', CULTURE_TREE]])
+    for(const id in tree) if((tree[id].effects || []).some(e => e.type === 'unlockZoom' && e.detail === detail)) return `${kind}「${tree[id].name}」`;
+  return '尚未設定解鎖來源';
+}
 // 鍵盤平移 / 縮放（由 main.js 的快速鍵呼叫）
-export function panView(dx, dy){ panBy(dx * 0.25, dy * 0.25); }
+export function panView(dx, dy){ stepCells(Math.sign(dx), Math.sign(dy)); }
 export function zoomView(delta){ zoomBy(delta); }
 
 // 單位移動路線：從單位位置一路畫箭頭延伸到目的地（viewBox 以格子為單位，棋盤為正方形）
@@ -275,6 +311,11 @@ function renderUnitRoutes(el, vp){
     const selected = state.selectedUnitId === unit.id;
     routes.push({ pts, selected, color: UNIT_TYPES[unit.type]?.color || '#fff' });
   }
+  // 選取中、尚未出發的商人：用虛線預覽自動規劃的路線
+  const idleMerchant = (state.units || []).find(unit => unit.id === state.selectedUnitId && UNIT_TYPES[unit.type]?.trade && !unit.mission && !unit.destination);
+  const choice = idleMerchant && merchantChoiceFor(idleMerchant);
+  const preview = choice && previewMerchantMission(idleMerchant.id, choice, merchantMode(idleMerchant));
+  if(preview?.path?.length) routes.push({ pts: [[idleMerchant.x + .5, idleMerchant.y + .43], ...preview.path.map(p => [p.x + .5, p.y + .5])], selected: true, preview: true });
   if(!routes.length) return;
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('class', 'unit-routes');
@@ -286,6 +327,7 @@ function renderUnitRoutes(el, vp){
     const line = document.createElementNS(NS, 'polyline');
     line.setAttribute('points', r.pts.map(p => p.join(',')).join(' '));
     line.setAttribute('class', 'unit-route' + (r.selected ? ' selected' : ''));
+    if(r.preview) line.setAttribute('stroke-dasharray', '.18 .14');
     line.setAttribute('marker-end', 'url(#routeHead)');
     svg.appendChild(line);
   }
@@ -316,7 +358,7 @@ export function buildPlacementTip(card, cell, pv){
   let html = `<div class="tip-title">${d.emoji} ${d.name}<span class="tip-sub">${LANDFORM_NAMES[cell.landform]}・${BIOME_NAMES[cell.biome]} (${cell.x}, ${cell.y})</span></div>`;
   html += pv.upgrade
     ? `<div class="tip-cost">升級至 Lv.${pv.upgrade.nextLevel}：卡牌 ${pv.upgrade.cardCost} ◈ + 升級 ${pv.upgrade.extraCost} ◈（共 ${pv.upgrade.totalCost} ◈）</div>`
-    : `<div class="tip-cost">建造費用 ${d.cost.gold} ◈${d.cost.pop > 0 ? ` · 每工作人口占用 ${d.cost.pop} 人口` : ''}</div>`;
+    : `<div class="tip-cost">建造費用 ${d.cost.gold} ◈${d.cost.pop > 0 ? ` · 每工作人口 ${d.cost.pop}${OUTPUTS.population.icon}` : ''}</div>`;
   if(pv.cityFounding) html += `<div class="tip-muted">在此成立新城市（城鎮中心 Lv.1），取得半徑 ${pv.cityRadius || townCenterRadius(1)} 格內尚未劃分的土地。</div>`;
   if(pv.reason) html += `<div class="tip-warn">⚠ ${pv.reason}</div>`;
   if(pv.delta){
@@ -391,7 +433,7 @@ export function renderHand(onCardClick, onToggleLock, onDiscard){
       <span class="card-rarity" style="color: ${rarityInfo.color}; font-size: 10px; font-weight: bold; margin: 2px 0;">[${rarityInfo.name}]</span>
       <span class="type">${d.type}</span>
       <span class="c-desc">${describeCard(d)}</span>
-      <span class="cost">費用: ${d.cost.gold}◈${d.cost.pop > 0 ? ` · 每工作人口占用 ${d.cost.pop} 人口` : ''}</span>
+      <span class="cost">費用: ${d.cost.gold}◈${d.cost.pop > 0 ? ` · 每工作人口 ${d.cost.pop}${OUTPUTS.population.icon}` : ''}</span>
       <div class="card-actions">
         <button class="lock-btn ${card.locked ? 'active' : ''}" title="鎖定卡牌">${card.locked ? '🔒 已鎖定' : '🔓 鎖定'}</button>
         <button class="discard-btn" title="免費丟棄這張手牌" ${state.gameOver ? 'disabled' : ''}>丟棄</button>
@@ -546,7 +588,8 @@ export function renderProductionPanel(onQueue, onReorder, onQueueUnit, cityOverr
 
   const unitOptions = unitIds.map(id => {
     const unit = UNIT_TYPES[id];
-    return `<option value="unit:${id}">${unit.emoji} ${unit.name} · ${unit.productionCost} ⚙️ / ${unit.productionCost} 回合</option>`;
+    const locked = unit.minCities && (state.cities || []).length < unit.minCities;
+    return `<option value="unit:${id}">${unit.emoji} ${unit.name} · ${unit.productionCost} ⚙️ / ${unit.productionCost} 回合${locked ? `（需要 ${unit.minCities} 座城市）` : ''}</option>`;
   }).join('');
 
   const options = `
@@ -637,16 +680,41 @@ export function renderProductionPanel(onQueue, onReorder, onQueueUnit, cityOverr
   });
 }
 
-// 商人的模式切換與說明（按鈕由 main.js 以事件代理處理：data-merchant-mode）
+// 商人的任務設定（出發前選模式與目的地城市，路線自動規劃）。
+// 按鈕與選單由 main.js 以事件代理處理：data-merchant-mode / data-merchant-target / data-merchant-go / data-merchant-cancel
+const merchantChoice = new Map();   // unitId → 目的地城市 id（尚未出發時的選擇，不存檔）
+export function setMerchantChoice(unitId, cityId){ merchantChoice.set(unitId, Number(cityId)); }
+function merchantChoiceFor(unit){
+  const targets = merchantTargets(unit);
+  const chosen = merchantChoice.get(unit.id);
+  return targets.some(city => city.id === chosen) ? chosen : targets[0]?.id ?? null;
+}
 function merchantPanel(unit, type){
   const mode = merchantMode(unit), cargo = Number(unit.cargo) || 0;
   const cityName = id => (state.cities || []).find(city => city.id === id)?.name || '—';
+  const cargoText = cargo > 0 ? `<br>身上載著 <b>${cargo}</b> 糧食（來自 ${cityName(unit.cargoFrom)}）。` : '';
+  if((state.cities || []).length < (type.minCities || 0))
+    return `<small>🔒 需要至少 ${type.minCities} 座城市才能派出商人。先用開拓者建立新城市吧。${cargoText}</small>`;
+  if(unit.mission){
+    const info = unitRouteInfo(unit);
+    return `<div class="merchant-mission" style="display:grid;gap:6px;width:100%;margin-top:6px"><b>📋 任務中：${MERCHANT_MODES[unit.mission.mode]} → ${cityName(unit.mission.targetCityId)}</b>
+      <small>${info ? `剩餘 ${info.cells} 格，預計 ${info.turns} 回合抵達。` : '路線暫時中斷，下回合會再嘗試。'}${cargoText}</small>
+      <button type="button" class="subtle" data-merchant-cancel>取消任務（停在原地）</button></div>`;
+  }
   const buttons = Object.entries(MERCHANT_MODES).map(([id, label]) =>
-    `<button type="button" class="subtle merchant-mode${id === mode ? ' active' : ''}" data-merchant-mode="${id}" ${cargo > 0 && id !== mode ? 'disabled' : ''}>${label}</button>`).join('');
-  const hint = mode === 'food'
-    ? `從城鎮中心出發時，自動裝載該城的多餘糧食（存糧 − 目前人口，最多 ${type.trade.capacity}）；抵達另一座城市的城鎮中心時卸下，倉儲放不下的留在身上。<br>載運：<b>${cargo} / ${type.trade.capacity}</b>${cargo > 0 ? `（來自 ${cityName(unit.cargoFrom)}；送達前不能切換模式）` : ''}`
-    : `在不同城市的城鎮中心之間往返：每抵達一座不是上一站的城市，獲得 ${type.trade.base} + ${type.trade.perCell} × 兩城距離 ◈。上一站：${cityName(unit.tradeFrom ?? unit.cityId)}`;
-  return `<div class="merchant-modes">${buttons}</div><small>${hint}</small>`;
+    `<button type="button" class="subtle merchant-mode${id === mode ? ' active' : ''}" data-merchant-mode="${id}" ${cargo > 0 && id !== 'food' ? 'disabled' : ''}>${label}</button>`).join('');
+  const targets = merchantTargets(unit), choice = merchantChoiceFor(unit);
+  const select = targets.length
+    ? `<select data-merchant-target>${targets.map(city => `<option value="${city.id}" ${city.id === choice ? 'selected' : ''}>${city.name}</option>`).join('')}</select>`
+    : '<small>沒有可前往的城市。</small>';
+  const preview = choice != null ? previewMerchantMission(unit.id, choice, mode) : { error:'請選擇目的地城市。' };
+  const result = preview.error ? `<span style="color:var(--red)">${preview.error}</span>`
+    : `路線 ${preview.cells} 格（虛線為自動規劃的最短路線），預計 ${preview.turns} 回合抵達；` +
+      (mode === 'food' ? (preview.food > 0 ? `將運送 <b>${preview.food}</b> 糧食。` : '<span style="color:var(--red)">出發城市沒有多餘糧食（存糧需高於目前人口）。</span>') : `抵達後獲得 <b>${preview.gold}</b> ◈。`);
+  const canGo = !preview.error && (mode !== 'food' || preview.food > 0) && !state.gameOver;
+  return `<div class="merchant-mission" style="display:grid;gap:6px;width:100%;margin-top:6px"><b>📋 設定任務</b><div class="merchant-modes">${buttons}</div>
+    <label class="small" style="display:flex;align-items:center;gap:6px">目的地城市 ${select}</label><small>${result}${cargoText}</small>
+    <button type="button" class="primary" data-merchant-go ${canGo ? '' : 'disabled'}>🧳 出發</button></div>`;
 }
 
 export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFoundCity, onUpgradeTownCenter, onWorkersChange) {
@@ -969,7 +1037,7 @@ function buildingEntries(entries){
               <div style="font-size:14px; font-weight:bold; color:var(--text);">
                 ${card.name} <span style="font-size:10px; color:${rarityInfo.color};">[${rarityInfo.name}]</span>
               </div>
-              <div style="font-size:11px; color:var(--muted);">${card.type}建築 · 費用 ${card.cost.gold}◈${card.cost.pop > 0 ? ` · 每工作人口 ${card.cost.pop} 人口` : ''}</div>
+              <div style="font-size:11px; color:var(--muted);">${card.type}建築 · 費用 ${card.cost.gold}◈${card.cost.pop > 0 ? ` · 每工作人口 ${card.cost.pop}${OUTPUTS.population.icon}` : ''}</div>
             </div>
           </div>
         </div>

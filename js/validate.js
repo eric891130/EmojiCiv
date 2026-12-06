@@ -177,6 +177,11 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
           else wonderUnlockable.add(e.target);
         }
         if (e.type === 'buildingBonus') { checkOutput(w, e.output, ['resource', 'capacity', 'score'], e.type); if (!isNum(e.amount)) bad(w, 'amount 必須是數字。'); }
+        if (e.type === 'unlockZoom' && !['icons', 'blocks', 'colors'].includes(e.detail)) bad(w, `unlockZoom 的 detail 必須是 icons / blocks / colors（現在是 ${e.detail}）。`);
+        if (e.type === 'terrainCap') {
+          if (!isNum(e.amount)) bad(w, 'amount 必須是數字。');
+          for (const t of (Array.isArray(e.target) ? e.target : [e.target])) if (t !== 'any' && !cards[t]) bad(w, `terrainCap 的 target "${t}" 不存在。`);
+        }
         if (e.type === 'effectBoost') {
           if (!isNum(e.amount)) bad(w, 'amount 必須是數字。');
           if (!(e.effectType in EFFECT_TYPES)) bad(w, `effectType ${e.effectType === undefined ? '沒有填' : `"${e.effectType}" 不存在`}（可用：${typeList}）。`);

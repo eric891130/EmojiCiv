@@ -3,6 +3,7 @@ import { state } from './state.js';
 import { CARDS, TECH_TREE, CULTURE_TREE } from './config.js';
 import { cityOfCell } from './cities.js';
 import { unitsCanCrossWater, activeTreeEffects } from './effects.js';
+import { revealAround, UNIT_VISION } from './fog.js';
 
 export const UNIT_TYPES = {
   settler: {
@@ -11,17 +12,29 @@ export const UNIT_TYPES = {
     desc: '帶領居民前往新天地的先鋒。',
     details: ['抵達城鎮中心範圍外、可放置城鎮中心的空地後，可在單位資訊面板建立新城市（開拓者在建城時消耗）。']
   },
+  // 斥候：開局就有，也能生產；移動快、視野大，專門拿來探索戰爭迷霧
+  scout: {
+    id: 'scout', name: '斥候', emoji: '🔭', color: '#a3e635',
+    productionCost: 3, movement: 5,
+    lightFoot: true,   // 山地、丘陵與森林的移動消耗最多 2
+    desc: '輕裝快速的探路者，開局就擁有一名；視野半徑 3 格，走過的地方會永久揭開地圖。',
+    details: ['🔭 視野半徑 3 格（其他單位只有 1 格）。移動時沿途經過的格子都會被探索。',
+      '🥾 山地、丘陵、森林等崎嶇地形的移動消耗最多 2。水域仍然無法通行，需要先有航運技術。',
+      '點選斥候後在棋盤格上按右鍵即可設定目的地，之後每回合會自動前進。']
+  },
   // 商人：兩種模式，賺金幣或運糧食（規則見下方 settleArrival / loadFood）
   merchant: {
     id: 'merchant', name: '商人', emoji: '🧳', color: '#38bdf8',
     productionCost: 6, movement: 4,
-    desc: '往來各城市之間的貿易使者，可選擇賺取金幣或運送糧食。',
+    desc: '往來各城市之間的貿易使者，可選擇賺取金幣或運送糧食。需要至少兩座城市才能生產與派出。',
     details: [
+      '🗺️ 出發前在單位面板選擇任務（賺金幣 / 運糧食）與目的地城市，遊戲會自動規劃最短路線，之後每回合自動前進，抵達後任務結束、在該城待命。',
       '💰 賺金幣：在不同城市的城鎮中心之間往返，每抵達一座不是上一站的城市，獲得 8 + 2 × 兩城曼哈頓距離 的金幣。',
       '🌾 運糧食：從城鎮中心出發時自動裝載該城的多餘糧食（存糧 − 目前人口，最多 20），抵達另一座城市的城鎮中心時卸下；倉儲放不下的留在身上。載著糧食時不能切換模式。'
     ],
     requiresUnlock: true,   // 需要科技 / 文化樹的 unlockUnit 效果才能生產（開拓者沒有這個欄位 = 一開始就能生產）
-    trade: { base: 8, perCell: 2, capacity: 20 }
+    trade: { base: 8, perCell: 2, capacity: 20 },
+    minCities: 2   // 至少要有幾座城市才能生產 / 派出
   }
 };
 
@@ -48,12 +61,13 @@ const DIRECTIONS = [[0,-1], [1,0], [0,1], [-1,0]];
 const key = (x, y) => `${x},${y}`;
 const samePosition = (a, b) => a?.x === b?.x && a?.y === b?.y;
 
-export function movementCost(cell, canCrossWater = false){
+export function movementCost(cell, canCrossWater = false, unitType = null){
   if(!cell) return Infinity;
   if(cell.landform === 'water' || cell.biome === 'water') return canCrossWater ? WATER_COST : Infinity;
-  if(cell.landform === 'mountain') return 3;
-  if(cell.landform === 'hill' || ['forest','desert','snow','wetland'].includes(cell.biome)) return 2;
-  return 1;
+  let cost = 1;
+  if(cell.landform === 'mountain') cost = 3;
+  else if(cell.landform === 'hill' || ['forest','desert','snow','wetland'].includes(cell.biome)) cost = 2;
+  return UNIT_TYPES[unitType]?.lightFoot ? Math.min(cost, 2) : cost;
 }
 
 export function unitProductionCost(unitType){
@@ -72,6 +86,7 @@ export function enqueueUnitProduction(city, unitType = 'settler'){
   const type = UNIT_TYPES[unitType];
   if(!city || !type) return { error:'無法生產這種單位。' };
   if(!isUnitUnlocked(unitType)) return { error:`尚未解鎖${type.name}（需要${unitUnlockText(unitType)}）。` };
+  if(type.minCities && (state.cities || []).length < type.minCities) return { error:`需要至少 ${type.minCities} 座城市才能生產${type.name}。` };
   city.unitQueue ||= [];
   city.constructionQueue ||= [];
   city.productionOrder = [...new Set([...(city.productionOrder || []), ...city.constructionQueue.map(project => project.id), ...city.unitQueue.map(project => project.id)])];
@@ -127,7 +142,7 @@ function findPath(unit, destination, board){
   const canCrossWater = unitsCanCrossWater();
   const cells = new Map((board || []).map(cell => [key(cell.x, cell.y), cell]));
   const start = key(unit.x, unit.y), goal = key(destination.x, destination.y);
-  if(!cells.has(goal) || !Number.isFinite(movementCost(cells.get(goal), canCrossWater))) return null;
+  if(!cells.has(goal) || !Number.isFinite(movementCost(cells.get(goal), canCrossWater, unit.type))) return null;
   const distances = new Map([[start, 0]]), previous = new Map(), pending = new Set([start]);
   while(pending.size){
     let current = null, best = Infinity;
@@ -140,7 +155,7 @@ function findPath(unit, destination, board){
     const [x, y] = current.split(',').map(Number);
     for(const [dx, dy] of DIRECTIONS){
       const nextX = x + dx, nextY = y + dy, next = key(nextX, nextY);
-      const cell = cells.get(next), cost = movementCost(cell, canCrossWater);
+      const cell = cells.get(next), cost = movementCost(cell, canCrossWater, unit.type);
       if(!Number.isFinite(cost)) continue;
       const candidate = best + cost;
       if(candidate < (distances.get(next) ?? Infinity)){
@@ -181,7 +196,8 @@ export const merchantMode = unit => unit?.mode === 'food' ? 'food' : 'gold';
 export function setMerchantMode(unitId, mode){
   const unit = (state.units || []).find(item => item.id === unitId);
   if(!unit || !UNIT_TYPES[unit.type]?.trade || !MERCHANT_MODES[mode]) return { error:'只有商人可以切換模式。' };
-  if((Number(unit.cargo) || 0) > 0) return { error:'商人還載著糧食，請先送達再切換模式。' };
+  if(unit.mission) return { error:'商人正在執行任務，抵達或取消任務後才能更改。' };
+  if((Number(unit.cargo) || 0) > 0 && mode !== 'food') return { error:'商人還載著糧食，請先送達再切換模式。' };
   unit.mode = mode;
   return { unit };
 }
@@ -253,21 +269,24 @@ function followUnitOrder(unit, board){
   let moved = 0;
   const canCrossWater = unitsCanCrossWater();
   for(const cell of path){
-    const cost = movementCost(cell, canCrossWater);
+    const cost = movementCost(cell, canCrossWater, unit.type);
     if(cost > unit.movesLeft) break;
     unit.x = cell.x; unit.y = cell.y;
     unit.movesLeft -= cost;
     moved++;
+    revealAround(unit.x, unit.y, UNIT_VISION[unit.type] ?? 1);   // 沿路揭開戰爭迷霧
   }
   const arrived = samePosition(unit, unit.destination);
   if(arrived) unit.destination = null;
   if(arrived) events.push(...settleArrival(unit, board));
+  if(arrived && unit.mission){ if(unit.mission.mode){ state.stats = state.stats || {}; state.stats.merchantTrips = (state.stats.merchantTrips || 0) + 1; } delete unit.mission; events.push(`🧳 ${UNIT_TYPES[unit.type].name}完成任務，在 (${unit.x}, ${unit.y}) 待命，可設定下一個任務。`); }
   return { moved, arrived, events };
 }
 
 export function orderUnitMovement(unitId, destination, board = state.board){
   const unit = (state.units || []).find(item => item.id === unitId);
   if(!unit || !destination || state.gameOver) return { error:'沒有可移動的單位。' };
+  if(UNIT_TYPES[unit.type]?.trade) return { error:'商人不能手動移動：請在右側單位面板選擇任務與目的地城市，路線會自動規劃。' };
   if(!Number.isInteger(destination.x) || !Number.isInteger(destination.y)) return { error:'目的地座標無效。' };
   if(samePosition(unit, destination)){
     unit.destination = null;
@@ -304,4 +323,74 @@ export function canFoundCityWithSettler(unitId, cell){
 
 export function getUnitForCell(cell){
   return (state.units || []).find(unit => samePosition(unit, cell)) || null;
+}
+
+// ----- 商人任務：出發前選好模式與目的地城市，路線由 findPath（最短路徑）自動規劃 -----
+const cityCenter = (cityId, board) => (board || []).find(cell => cell.building === 'town_center' && cityOfCell(cell)?.id === cityId) || null;
+
+// 目前可以派往的城市（排除商人正站著的那座城市）
+export function merchantTargets(unit, board = state.board){
+  const here = townCenterCityAt(unit, board);
+  return (state.cities || []).filter(city => city.id !== here?.city.id && cityCenter(city.id, board));
+}
+
+// 預覽一條任務路線：{ path, cells, cost, turns, gold, food } 或 { error }
+export function previewMerchantMission(unitId, targetCityId, mode = 'gold', board = state.board){
+  const unit = (state.units || []).find(item => item.id === unitId);
+  const type = UNIT_TYPES[unit?.type];
+  if(!unit || !type?.trade) return { error:'只有商人可以設定任務。' };
+  if((state.cities || []).length < (type.minCities || 0)) return { error:`需要至少 ${type.minCities} 座城市才能派出商人。` };
+  const center = cityCenter(targetCityId, board);
+  if(!center) return { error:'找不到目的地城市的城鎮中心。' };
+  const here = townCenterCityAt(unit, board);
+  if(here?.city.id === targetCityId) return { error:'商人已經在這座城市。' };
+  const path = findPath(unit, center, board);
+  if(!path) return { error:'目前沒有可通行的路線（可能需要先研發能渡水的科技）。' };
+  const canCrossWater = unitsCanCrossWater();
+  const cost = path.reduce((total, cell) => total + movementCost(cell, canCrossWater), 0);
+  const turns = Math.max(1, Math.ceil(cost / Math.max(1, type.movement)));
+  const fromId = here?.city.id ?? unit.tradeFrom ?? unit.cityId;
+  const origin = cityCenter(fromId, board);
+  const gold = type.trade.base + type.trade.perCell * (origin ? Math.abs(origin.x - center.x) + Math.abs(origin.y - center.y) : 0);
+  const carried = Number(unit.cargo) || 0;
+  const food = carried > 0 ? carried : here ? Math.min(type.trade.capacity, Math.floor(Math.max(0, (Number(here.city.storedFood) || 0) - (Number(here.city.currentPopulation) || 0)))) : 0;
+  return { path: path.map(c => ({ x:c.x, y:c.y })), cells: path.length, cost, turns, gold, food, mode };
+}
+
+// 派出商人：設定任務後立刻用本回合剩餘的移動力出發
+export function dispatchMerchant(unitId, targetCityId, mode = 'gold', board = state.board){
+  const unit = (state.units || []).find(item => item.id === unitId);
+  if(state.gameOver) return { error:'遊戲已結束。' };
+  if(!unit) return { error:'找不到商人。' };
+  if(unit.mission) return { error:'商人已經在執行任務。' };
+  if(!MERCHANT_MODES[mode]) return { error:'請選擇任務。' };
+  if((Number(unit.cargo) || 0) > 0 && mode !== 'food') return { error:'商人還載著糧食，只能執行運糧任務。' };
+  const preview = previewMerchantMission(unitId, targetCityId, mode, board);
+  if(preview.error) return preview;
+  if(mode === 'food' && preview.food <= 0) return { error:'出發城市沒有多餘糧食可以運送（存糧需高於目前人口），也可以改成賺金幣任務。' };
+  const center = cityCenter(targetCityId, board);
+  unit.mode = mode;
+  unit.mission = { mode, targetCityId };
+  unit.destination = { x:center.x, y:center.y };
+  const result = followUnitOrder(unit, board);
+  return { ...result, unit, preview };
+}
+
+// 取消任務：商人停在目前位置（身上的糧食保留）
+export function cancelMerchantMission(unitId){
+  const unit = (state.units || []).find(item => item.id === unitId);
+  if(!unit?.mission) return { error:'商人目前沒有任務。' };
+  delete unit.mission;
+  unit.destination = null;
+  return { unit };
+}
+
+// 單位剩餘路線資訊（顯示用）：{ cells, cost, turns } 或 null
+export function unitRouteInfo(unit, board = state.board){
+  if(!unit?.destination) return null;
+  const path = findPath(unit, unit.destination, board);
+  if(!path) return null;
+  const canCrossWater = unitsCanCrossWater();
+  const cost = path.reduce((total, cell) => total + movementCost(cell, canCrossWater), 0);
+  return { cells: path.length, cost, turns: Math.max(1, Math.ceil(cost / Math.max(1, UNIT_TYPES[unit.type]?.movement || 1))) };
 }

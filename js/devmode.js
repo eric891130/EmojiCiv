@@ -1,7 +1,7 @@
 // 開發者測試模式（預設關閉）。
 // 開啟方式：網址加 ?dev=1（會記住，?dev=0 關閉）；沒有快捷鍵。
 // 只要在這個模式下改過任何東西，state.devUsed 會被設為 true：
-//   - 這局的成就停止累計（achievements.js 有一行判斷）
+//   - （成就仍會累計，開發者模式不影響成就）
 //   - 存檔裡帶著 devUsed 標記，面板會顯示「此局已使用開發者功能」
 // 開發者快照存在獨立的 localStorage 鍵（DEV_SNAP_KEY），不會碰到正常存檔。
 // 本檔只由 main.js 呼叫 initDevMode({ render, showGameEnd })，其餘模組不需要知道它的存在。
@@ -14,6 +14,7 @@ import { RELIGIONS, MAX_RELIGION_LEVEL } from './religion.js';
 import { declareVictory } from './victory.js';
 import { MISSION_TEMPLATES } from './missions.js';
 import { applySave } from './save.js';
+import { revealAll } from './fog.js';
 
 const FLAG_KEY = 'cardCityDevMode';
 const DEV_SNAP_KEY = 'cardCityDevSnapshots';
@@ -263,8 +264,9 @@ function buildPanel() {
   panel.append(section('🧭 單位',
     pickRow('生成單位', Object.keys(UNIT_TYPES).map(id => [id, `${UNIT_TYPES[id].emoji} ${UNIT_TYPES[id].name}`]),
       id => act(() => spawnUnit(id), '已在作用城市的城鎮中心生成'), '生成'),
+    el('div', { className: 'dev-row' }, btn('揭開全圖（戰爭迷霧）', () => act(() => revealAll(), '已探索整張地圖'))),
     el('div', { className: 'dev-row' }, btn('清除全部單位', () => act(() => { state.units = []; state.selectedUnitId = null; })),
-      small('（本遊戲沒有戰爭迷霧，所以沒有「揭開地圖」功能）'))));
+      small('（戰爭迷霧可用上面的「揭開全圖」）'))));
 
   panel.append(section('📜 事件 / 任務',
     pickRow('觸發事件', EVENT_POOL.map((e, i) => [i, e.title]), i => act(() => triggerEvent(Number(i))), '觸發'),
@@ -317,7 +319,7 @@ function refreshInfo() {
   infoEl.textContent = `v${VERSION} · 地圖種子 ${state.mapSeed} · 第 ${state.turn} 回合\n` +
     `金幣 ${Math.round(state.gold)} · 科技 ${Math.round(state.techPoints)} · 文化 ${Math.round(state.culturePoints)} · 信仰 ${Math.round(state.faith)}\n` +
     `${c.name}：人口 ${c.currentPopulation} · 糧 ${Math.round(c.storedFood)} · 產 ${Math.round(c.production)}` +
-    (state.devUsed ? '\n⚠ 此局已使用開發者功能（成就停止累計，存檔帶有標記）' : '');
+    (state.devUsed ? '\n⚠ 此局已使用開發者功能（存檔帶有標記，成就仍會累計）' : '');
   const cur = state.activeCityId;
   cityPick.replaceChildren(...getCities().map(ci => el('option', { value: ci.id, textContent: ci.name, selected: ci.id === cur })));
   panel.querySelectorAll('input[data-get]').forEach(i => i._sync?.());

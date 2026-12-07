@@ -669,7 +669,7 @@ function beginGame(startingBoard, mapSeed){
   pendingDemolish = null;
   
   render();
-  message('歡迎遊玩 Card City ！');
+  message('歡迎遊玩 Emoji 文明！');
 }
 
 function claimMission(instanceId) {
@@ -1209,7 +1209,7 @@ $('shortcutList').innerHTML = SHORTCUT_LIST.map(s => `
 $('helpBtn').addEventListener('click', () => $('shortcutModalBackdrop').classList.add('show'));
 $('shortcutModalClose').addEventListener('click', () => $('shortcutModalBackdrop').classList.remove('show'));
 
-document.title = `Card City｜卡牌城市建造 v${VERSION}`;
+document.title = `Emoji 文明｜城市建造 v${VERSION}`;
 document.querySelectorAll('[data-version]').forEach(el => { el.textContent = 'v' + VERSION; });
 startGame();
 

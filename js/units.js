@@ -35,6 +35,25 @@ export const UNIT_TYPES = {
     requiresUnlock: true,   // 需要科技 / 文化樹的 unlockUnit 效果才能生產（開拓者沒有這個欄位 = 一開始就能生產）
     trade: { base: 8, perCell: 2, capacity: 20 },
     minCities: 2   // 至少要有幾座城市才能生產 / 派出
+  },
+  // 探險家：製圖學解鎖的斥候進階版，視野更大、走得更快
+  explorer: {
+    id: 'explorer', name: '探險家', emoji: '🧗', color: '#facc15',
+    productionCost: 7, movement: 7,
+    lightFoot: true,
+    desc: '帶著地圖與羅盤深入未知的專業探險者；視野半徑 4 格。',
+    details: ['🔭 視野半徑 4 格，移動力 7。', '🥾 山地、丘陵、森林等崎嶇地形的移動消耗最多 2。', '點選後在棋盤格上按右鍵設定目的地，之後每回合自動前進。'],
+    requiresUnlock: true
+  },
+  // 大型商隊：商隊路線解鎖，規則和商人相同，但每趟收入與載糧量更高
+  caravan: {
+    id: 'caravan', name: '大型商隊', emoji: '🐪', color: '#f97316',
+    productionCost: 12, movement: 4,
+    desc: '駱駝與貨車組成的大型商隊，規則與商人相同，但每趟賺得更多、載得更多。需要至少兩座城市才能生產與派出。',
+    details: ['💰 賺金幣：每抵達一座不是上一站的城市，獲得 14 + 3 × 兩城曼哈頓距離 的金幣。', '🌾 運糧食：最多裝載 40 糧食。', '🗺️ 出發前在單位面板選擇任務與目的地城市，路線自動規劃。'],
+    requiresUnlock: true,
+    trade: { base: 14, perCell: 3, capacity: 40 },
+    minCities: 2
   }
 };
 

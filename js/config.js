@@ -1,7 +1,7 @@
 // ===== 版本（集中管理）=====
 // VERSION      遊戲顯示版本，只需改這一處（標題、畫面左上角、頁尾都會自動更新）
 // 存檔不跨版本：存檔只有在 VERSION 與寫入時完全相同才讀得進來（見 save.js），所以不需要另外維護存檔格式版本。
-export const VERSION = '1.4.1';
+export const VERSION = '1.5.0';
 export const SAVE_KEY = 'cardCitySave';
 
 // 地圖邊長（格）。用 export let 讓其他模組讀到的永遠是目前這局的大小；只能透過 setMapSize 修改。
@@ -1156,6 +1156,183 @@ export const CARDS = {
   },
 
  //==========奇觀============//
+  // ---------- 擴充：科技／文化樹第二批節點解鎖的建築 ----------
+  wheelwright: {
+    name:'車匠鋪', emoji:'🛞', type:'生產', rarity:'common',
+    cost:{ gold:24, pop:0 }, upkeep:1,
+    productionCost:6,
+    landforms:['plain'], biomes:['grassland','forest','desert'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'production', amount:2 },
+      { type:'adjacentBuilding', target:['lumbermill','smithy'], output:'production', amount:1, cap:2 },
+      { type:'finalScore', output:'buildingScore', amount:1 }
+    ]
+  },
+  foundry: {
+    name:'鑄造廠', emoji:'🔥', type:'生產', rarity:'epic',
+    cost:{ gold:52, pop:1 }, upkeep:3,
+    productionCost:13,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'production', amount:5 },
+      { type:'adjacentBuilding', target:['mine','iron_mine'], output:'production', amount:1, cap:3 },
+      { type:'finalScore', output:'buildingScore', amount:2 }
+    ]
+  },
+  textile_mill: {
+    name:'紡織廠', emoji:'🪡', type:'金幣', rarity:'epic',
+    cost:{ gold:48, pop:1 }, upkeep:2,
+    productionCost:12,
+    landforms:['plain'], biomes:['grassland','forest','wetland'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'gold', amount:10 },
+      { type:'points', output:'production', amount:2 },
+      { type:'adjacentBuilding', target:['weaver','pasture'], output:'gold', amount:2, cap:2 },
+      { type:'finalScore', output:'buildingScore', amount:2 }
+    ]
+  },
+  trading_company: {
+    name:'貿易公司', emoji:'💼', type:'金幣', rarity:'legendary',
+    cost:{ gold:108, pop:2 }, upkeep:4,
+    productionCost:27,
+    landforms:['plain'], biomes:['grassland','forest','desert','wetland'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'gold', amount:32 },
+      { type:'points', output:'culturePoints', amount:2 },
+      { type:'radiusBuilding', radius:3, target:['harbor','port','market'], output:'gold', amount:2, cap:4 },
+      { type:'finalScore', output:'buildingScore', amount:3 }
+    ]
+  },
+  power_plant: {
+    name:'發電廠', emoji:'⚡', type:'生產', rarity:'legendary',
+    cost:{ gold:104, pop:2 }, upkeep:5,
+    productionCost:26,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'production', amount:10 },
+      { type:'radiusBuilding', radius:3, target:['factory','foundry','chemical_plant','automated_factory'], output:'production', amount:2, cap:4 },
+      { type:'finalScore', output:'buildingScore', amount:3 }
+    ]
+  },
+  biotech_lab: {
+    name:'生物科技中心', emoji:'🧬', type:'糧食', rarity:'legendary',
+    cost:{ gold:120, pop:2 }, upkeep:4,
+    productionCost:30,
+    landforms:['plain'], biomes:['grassland','forest','wetland'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'food', amount:8 },
+      { type:'points', output:'techPoints', amount:3 },
+      { type:'radiusBuilding', radius:3, target:['farm','orchard','greenhouse'], output:'food', amount:1, cap:4 },
+      { type:'finalScore', output:'buildingScore', amount:3 }
+    ]
+  },
+  automated_factory: {
+    name:'自動化工廠', emoji:'🤖', type:'生產', rarity:'legendary',
+    cost:{ gold:150, pop:1 }, upkeep:6,
+    productionCost:38,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'production', amount:12 },
+      { type:'points', output:'techPoints', amount:2 },
+      { type:'adjacentBuilding', target:['power_plant','data_center'], output:'production', amount:2, cap:2 },
+      { type:'finalScore', output:'buildingScore', amount:4 }
+    ]
+  },
+  amphitheater: {
+    name:'露天劇場', emoji:'🎶', type:'文化', rarity:'rare',
+    cost:{ gold:32, pop:0 }, upkeep:1,
+    productionCost:8,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'culturePoints', amount:3 },
+      { type:'adjacentBuilding', target:['house','tent'], output:'culturePoints', amount:1, cap:2 },
+      { type:'finalScore', output:'buildingScore', amount:1 }
+    ]
+  },
+  pilgrim_hostel: {
+    name:'朝聖旅舍', emoji:'🛖', type:'信仰', rarity:'rare',
+    cost:{ gold:32, pop:0 }, upkeep:1,
+    productionCost:8,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'faithPoints', amount:4 },
+      { type:'points', output:'gold', amount:4 },
+      { type:'adjacentBuilding', target:['shrine','Temple','monastery','cathedral'], output:'faithPoints', amount:1, cap:2 },
+      { type:'finalScore', output:'buildingScore', amount:1 }
+    ]
+  },
+  embassy: {
+    name:'使館', emoji:'🏳️', type:'金幣', rarity:'epic',
+    cost:{ gold:56, pop:1 }, upkeep:2,
+    productionCost:14,
+    landforms:['plain'], biomes:['grassland','forest','desert'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'gold', amount:12 },
+      { type:'points', output:'culturePoints', amount:2 },
+      { type:'finalScore', output:'buildingScore', amount:2 }
+    ]
+  },
+  community_center: {
+    name:'社區中心', emoji:'🤝', type:'文化', rarity:'epic',
+    cost:{ gold:64, pop:1 }, upkeep:2,
+    productionCost:16,
+    landforms:['plain'], biomes:['grassland','forest','desert','snow','wetland'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'culturePoints', amount:4 },
+      { type:'points', output:'food', amount:2 },
+      { type:'adjacentBuilding', target:['house'], output:'culturePoints', amount:1, cap:3 },
+      { type:'finalScore', output:'buildingScore', amount:2 }
+    ]
+  },
+  stadium: {
+    name:'體育場', emoji:'⚽', type:'文化', rarity:'legendary',
+    cost:{ gold:116, pop:2 }, upkeep:5,
+    productionCost:29,
+    landforms:['plain'], biomes:['grassland','desert'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'culturePoints', amount:9 },
+      { type:'points', output:'gold', amount:8 },
+      { type:'radiusBuilding', radius:3, target:['house','community_center'], output:'culturePoints', amount:1, cap:4 },
+      { type:'finalScore', output:'buildingScore', amount:4 }
+    ]
+  },
+  nature_reserve: {
+    name:'自然保護區', emoji:'🦌', type:'特殊', rarity:'epic',
+    cost:{ gold:56, pop:0 }, upkeep:1,
+    productionCost:14,
+    landforms:['plain','hill'], biomes:['forest','grassland','wetland','snow'], preserveForest:true,
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'culturePoints', amount:3 },
+      { type:'points', output:'food', amount:2 },
+      { type:'adjacentBiome', biome:'forest', output:'culturePoints', amount:1 },
+      { type:'finalScore', output:'buildingScore', amount:3 }
+    ]
+  },
+  opera_house: {
+    name:'歌劇院', emoji:'🎼', type:'文化', rarity:'legendary',
+    cost:{ gold:104, pop:2 }, upkeep:5,
+    productionCost:26,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'culturePoints', amount:10 },
+      { type:'adjacentBuilding', target:['theater','colosseum','museum'], output:'culturePoints', amount:2, cap:2 },
+      { type:'finalScore', output:'buildingScore', amount:4 }
+    ]
+  },
   great_pyramid: {
     name:'大金字塔', emoji:'🔺', type:'特殊', rarity:'wonder',
     cost:{ gold:220, pop:0 }, upkeep:0, buildTurns:5,
@@ -1428,7 +1605,6 @@ export const TECH_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'mint', mode:'upgradeOnly' },
-      { type:'buildingBonus', target:'market', output:'gold', amount:1 },
 	  { type:'unlockBuilding', target:'caravanserai', mode:'addPool' }
     ]
   },
@@ -1449,7 +1625,6 @@ export const TECH_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'academy', mode:'upgradeOnly' },
-      { type:'buildingBonus', target:'library', output:'techPoints', amount:1 }
     ]
   },
   astronomy: {
@@ -1488,7 +1663,6 @@ export const TECH_TREE = {
     desc: '輪替作物與牧草地，提升農業糧食產量，並讓農田能進一步發展為溫室。',
     unlocked: false,
     effects: [
-      { type:'buildingBonus', target:['farm','pasture','greenhouse','vineyard'], output:'food', amount:1 },
       { type:'unlockBuilding', target:'greenhouse', mode:'upgradeOnly' }
     ]
   },
@@ -1518,7 +1692,6 @@ export const TECH_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'bank', mode:'addPool' },
-      { type:'buildingBonus', target:'mint', output:'gold', amount:1 }
     ]
   },
 
@@ -1548,7 +1721,6 @@ export const TECH_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'factory', mode:'upgradeOnly' },
-      { type:'buildingBonus', target:['factory','mine','iron_mine'], output:'gold', amount:1 },
       { type:'terrainCap', target:['lumbermill','mine','quarry'], amount:1 }
     ]
   },
@@ -1578,7 +1750,6 @@ export const TECH_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'railway_station', mode:'addPool' },
-      { type:'buildingBonus', target:['factory','port'], output:'gold', amount:1 }
     ]
   },
   electrification: {
@@ -1606,8 +1777,6 @@ export const TECH_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'cold_storage', mode:'addPool' },
-      { type:'buildingBonus', target:'warehouse', output:'food', amount:2 },
-      { type:'buildingBonus', target:'greenhouse', output:'food', amount:1 }
     ]
   },
   broadcasting: {
@@ -1616,7 +1785,6 @@ export const TECH_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'radio_station', mode:'addPool' },
-      { type:'buildingBonus', target:['theater','museum','inn'], output:'culturePoints', amount:1 }
     ]
   },
   electronics: {
@@ -1644,7 +1812,6 @@ export const TECH_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'data_center', mode:'addPool' },
-      { type:'buildingBonus', target:['library','university','printing_press'], output:'techPoints', amount:2 }
     ]
   },
   materials_science: {
@@ -1680,6 +1847,87 @@ export const TECH_TREE = {
     effects: [
       { type:'unlockBuilding', target:'spaceship', mode:'upgradeOnly' },
       { type:'buildingBonus', target:'launch_site', output:'buildingScore', amount:2 }
+    ]
+  },
+  // ---------- 擴充：第二批科技節點 ----------
+  the_wheel: {
+    name: '輪子', icon: '🛞', cost: 7, requires: ['Breeding'],
+    desc: '車輪讓搬運與農務事半功倍，解鎖車匠鋪。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'wheelwright', mode:'addPool' }
+    ]
+  },
+  mathematics: {
+    name: '數學', icon: '➗', cost: 16, requires: ['writing'],
+    desc: '計數與幾何讓官府能精確管理土地與人口，解鎖政策卡。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['library'], output:'techPoints', amount:1 }
+    ]
+  },
+  cartography: {
+    name: '製圖學', icon: '🗺️', cost: 29, requires: ['Shipping','writing'],
+    desc: '精確的地圖讓遠行不再是冒險，解鎖探險家與探險政策。',
+    unlocked: false,
+    effects: [
+      { type:'unlockUnit', target:'explorer' }
+    ]
+  },
+  metallurgy: {
+    name: '冶金學', icon: '⚒️', cost: 46, requires: ['iron_mining','engineering'],
+    desc: '掌握高溫冶煉與合金，解鎖鑄造廠。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'foundry', mode:'addPool' }
+    ]
+  },
+  steam_power: {
+    name: '蒸汽動力', icon: '♨️', cost: 56, requires: ['civil_engineering','metallurgy'],
+    desc: '蒸汽機帶動織布機與工坊，解鎖紡織廠與蒸汽時代政策。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'textile_mill', mode:'addPool' }
+    ]
+  },
+  economics: {
+    name: '經濟學', icon: '📈', cost: 67, requires: ['banking','printing_technology'],
+    desc: '理解市場與資本的運作，解鎖貿易公司與自由市場政策。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'trading_company', mode:'addPool' }
+    ]
+  },
+  combustion: {
+    name: '內燃機', icon: '🛢️', cost: 92, requires: ['railway','chemistry'],
+    desc: '石油與內燃機提供強大動力，解鎖發電廠。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'power_plant', mode:'addPool' }
+    ]
+  },
+  genetics: {
+    name: '遺傳學', icon: '🧬', cost: 92, requires: ['public_health','chemistry'],
+    desc: '改良作物與醫療的科學，解鎖生物科技中心與綠色革命政策。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'biotech_lab', mode:'addPool' }
+    ]
+  },
+  robotics: {
+    name: '機器人學', icon: '🦾', cost: 121, requires: ['computing','materials_science'],
+    desc: '機器人接手危險與重複的工作，解鎖自動化工廠與自動化政策。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'automated_factory', mode:'addPool' }
+    ]
+  },
+  nanotech: {
+    name: '奈米科技', icon: '🔬', cost: 137, requires: ['robotics','satellites'],
+    desc: '在原子尺度操控物質，高科技建築的研究產出再提升。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['automated_factory','data_center','electronics_lab'], output:'techPoints', amount:2 }
     ]
   },
 };
@@ -1775,7 +2023,7 @@ export const CULTURE_TREE = {
     ]
   },
   public_gardens: {
-    name: '公共事務', icon: '🌷', cost: 19, requires: ['arts','religion'],
+    name: '公共園林', icon: '🌷', cost: 19, requires: ['arts','religion'],
     desc: '規劃公共綠地與共同空間，讓居民有交流和休憩的場所。',
     unlocked: false,
     effects: [
@@ -1956,6 +2204,7 @@ export const CULTURE_TREE = {
     desc: '把音樂、戲劇與舞台融為一體，提升劇院與競技場的文化產出。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'opera_house', mode:'addPool' },
       { type:'buildingBonus', target:['theater','colosseum'], output:'culturePoints', amount:1 }
     ]
   },
@@ -2047,7 +2296,120 @@ export const CULTURE_TREE = {
       { type:'buildingBonus', target:['monument','cathedral','festival'], output:'buildingScore', amount:2 }
     ]
   },
+  // ---------- 擴充：第二批文化節點 ----------
+  music: {
+    name: '音樂', icon: '🎶', cost: 9, requires: ['folklore'],
+    desc: '歌謠與鼓聲凝聚聚落，解鎖露天劇場。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'amphitheater', mode:'addPool' }
+    ]
+  },
+  pilgrimage: {
+    name: '朝聖之路', icon: '🛤️', cost: 14, requires: ['religion'],
+    desc: '信徒跋涉前往聖地，解鎖朝聖旅舍與朝聖獻金政策。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'pilgrim_hostel', mode:'addPool' }
+    ]
+  },
+  hospitality: {
+    name: '待客之道', icon: '🍵', cost: 14, requires: ['trading'],
+    desc: '熱情款待往來的旅人，旅館的金幣產出提升，並解鎖關稅政策。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['inn'], output:'gold', amount:2 }
+    ]
+  },
+  caravan_routes: {
+    name: '商隊路線', icon: '🐪', cost: 21, requires: ['hospitality','maritime_tradition'],
+    desc: '固定的商隊路線串起各城，解鎖大型商隊。',
+    unlocked: false,
+    effects: [
+      { type:'unlockUnit', target:'caravan' }
+    ]
+  },
+  chivalry: {
+    name: '騎士精神', icon: '🛡️', cost: 38, requires: ['civic_law'],
+    desc: '榮譽與守護的信條，軍事建築帶來文化，並解鎖封建徵召政策。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['barracks','watchtower'], output:'culturePoints', amount:1 }
+    ]
+  },
+  diplomacy: {
+    name: '外交禮儀', icon: '🕊️', cost: 48, requires: ['guilds','civic_festivals'],
+    desc: '與遠方城邦互派使節，解鎖使館。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'embassy', mode:'addPool' }
+    ]
+  },
+  humanism: {
+    name: '人文主義', icon: '📜', cost: 73, requires: ['scholarship','patronage'],
+    desc: '以人為本的思潮，圖書館增加文化，並解鎖人文沙龍政策。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['library'], output:'culturePoints', amount:1 }
+    ]
+  },
+  nationalism: {
+    name: '民族意識', icon: '🚩', cost: 103, requires: ['enlightenment'],
+    desc: '共同的語言與歷史凝聚國民，解鎖民族認同政策。',
+    unlocked: false,
+    effects: []
+  },
+  social_welfare: {
+    name: '社會福利', icon: '🤝', cost: 103, requires: ['public_works','enlightenment'],
+    desc: '照顧每一位市民的生活，解鎖社區中心與社會保障政策。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'community_center', mode:'addPool' }
+    ]
+  },
+  sports: {
+    name: '運動競技', icon: '🏅', cost: 120, requires: ['public_spectacle','mass_media'],
+    desc: '職業運動與轉播讓全城沸騰，解鎖體育場。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'stadium', mode:'addPool' }
+    ]
+  },
+  environmentalism: {
+    name: '環保意識', icon: '🌿', cost: 138, requires: ['romanticism','globalization'],
+    desc: '守護自然的共識，解鎖自然保護區與綠色政策。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'nature_reserve', mode:'addPool' }
+    ]
+  },
+  pop_culture: {
+    name: '流行文化', icon: '🎤', cost: 138, requires: ['digital_culture'],
+    desc: '偶像、遊戲與網路迷因席捲全球，解鎖軟實力政策。',
+    unlocked: false,
+    effects: []
+  },
 };
+
+// 依前置節點深度整理物件順序；同層保留原有排列，方便維護與穩定排版。
+function orderTreeNodesByPrerequisites(tree){
+  const depths = new Map();
+  const depthOf = id => {
+    if(depths.has(id)) return depths.get(id);
+    const node = tree[id];
+    const depth = node?.requires?.length ? Math.max(...node.requires.map(depthOf)) + 1 : 0;
+    depths.set(id, depth);
+    return depth;
+  };
+  const ordered = Object.entries(tree)
+    .map(([id, node], index) => ({ id, node, index, depth:depthOf(id) }))
+    .sort((a, b) => a.depth - b.depth || a.index - b.index);
+  for(const id of Object.keys(tree)) delete tree[id];
+  for(const { id, node } of ordered) tree[id] = node;
+}
+
+orderTreeNodesByPrerequisites(TECH_TREE);
+orderTreeNodesByPrerequisites(CULTURE_TREE);
 
 // ===== 點數消耗動態生成與研發折扣系統 =====//
 // 文化樹的節點比科技樹少，所以每個節點的消耗乘上這個係數，兩棵樹才會差不多「長」。
@@ -2147,3 +2509,271 @@ export const EVENT_POOL = [
 ];
 
 
+
+// ============================================================================
+//  政策卡與時代
+// ============================================================================
+//  政策卡由科技 / 文化樹解鎖（unlockedBy = 節點 id，兩棵樹都可以），放進槽位才會生效。
+//  effects 沿用科技 / 文化樹的效果格式（buildingBonus / terrainCap …），另外多一種：
+//    empireYield  { type, output, amount }   每回合直接增加（或減少）全國的某種資源（金幣 / 科技點 / 文化點 / 信仰點）
+//  category：economy 經濟（金幣、糧食、信仰）/ production 生產（生產力）/ development 發展（科技、文化）
+//  obsoleteEra：進入這個時代（ERAS 的索引）後淘汰，會自動從槽位移除、不能再放入；沒寫 = 不會淘汰
+export const POLICY_CATEGORIES = {
+  economy:     { name: '經濟', icon: '💰', color: '#f1c40f' },
+  production:  { name: '生產', icon: '⚙️', color: '#e67e22' },
+  development: { name: '發展', icon: '📚', color: '#3498db' }
+};
+// 槽位：三種屬性限定槽 + 一個萬能槽（accepts 省略 = 任何屬性都能放）
+export const POLICY_SLOTS = [
+  { id: 'economy',     name: '經濟槽', accepts: 'economy' },
+  { id: 'production',  name: '生產槽', accepts: 'production' },
+  { id: 'development', name: '發展槽', accepts: 'development' },
+  { id: 'wild',        name: '萬能槽' }
+];
+// 沒有免費更換次數時，替換 / 拆下一張已放入的政策卡要花的金幣（每進入一個時代 +10）
+export const POLICY_SWAP_COST = { base: 20, perEra: 10 };
+
+// 時代：科技 + 文化已解鎖節點的總數到達 minNodes 就進入該時代（共 80 個節點，開局已有 2 個）
+//   之後其他系統也可以用 policy.js 的 currentEraIndex() 依時代解鎖 / 淘汰內容
+export const ERAS = [
+  { id: 'ancient',      name: '遠古時代',     icon: '🪨', minNodes: 0 },
+  { id: 'classical',    name: '古典時代',     icon: '🏛️', minNodes: 13 },
+  { id: 'medieval',     name: '中世紀',       icon: '🏰', minNodes: 28 },
+  { id: 'renaissance',  name: '文藝復興',     icon: '🎨', minNodes: 45 },
+  { id: 'industrial',   name: '工業時代',     icon: '🏭', minNodes: 63 },
+  { id: 'modern',       name: '現代',         icon: '🏙️', minNodes: 80 },
+  { id: 'future',       name: '未來時代',     icon: '🚀', minNodes: 95 }
+];
+
+export const POLICY_CARDS = {
+  // ---- 經濟（金幣、糧食、信仰）----
+  agrarian_subsidy: {
+    name: '農業補貼', icon: '🌾', category: 'economy', unlockedBy: 'settle', obsoleteEra: 4,
+    desc: '由官府補助開墾，鼓勵農民耕作。',
+    effects: [ { type:'buildingBonus', targetType:'糧食', output:'food', amount:1 } ]
+  },
+  market_tax: {
+    name: '市集稅制', icon: '🪙', category: 'economy', unlockedBy: 'trading',
+    desc: '在市集設立稅官，穩定地收取商業稅。',
+    effects: [ { type:'buildingBonus', targetType:'金幣', output:'gold', amount:2 } ]
+  },
+  theocracy: {
+    name: '神權統治', icon: '⛪', category: 'economy', unlockedBy: 'religion',
+    desc: '神職人員參與治理，信仰深入日常生活。',
+    effects: [
+      { type:'buildingBonus', targetType:'信仰', output:'faithPoints', amount:1 },
+      { type:'empireYield', output:'faithPoints', amount:2 }
+    ]
+  },
+  welfare_state: {
+    name: '福利國家', icon: '🏥', category: 'economy', unlockedBy: 'public_works',
+    desc: '由國庫保障糧食供應，代價是更高的財政支出。',
+    effects: [
+      { type:'buildingBonus', targetType:'糧食', output:'food', amount:2 },
+      { type:'empireYield', output:'gold', amount:-5 }
+    ]
+  },
+  // ---- 生產（生產力）----
+  corvee: {
+    name: '徭役制度', icon: '🪓', category: 'production', unlockedBy: 'artisan_crafts', obsoleteEra: 4,
+    desc: '徵召百姓輪流服勞役，投入公共工程。',
+    effects: [ { type:'buildingBonus', targetType:'生產', output:'production', amount:1 } ]
+  },
+  guild_charter: {
+    name: '行會特許', icon: '⚒️', category: 'production', unlockedBy: 'guilds',
+    desc: '授予工匠行會特許狀，讓城市中心的工坊全力運轉。',
+    effects: [ { type:'buildingBonus', target:'town_center', output:'production', amount:1 } ]
+  },
+  industrialization: {
+    name: '工業化', icon: '🏭', category: 'production', unlockedBy: 'urban_culture',
+    desc: '全力推動工廠與機械化，但城市的文化生活被擠壓。',
+    effects: [
+      { type:'buildingBonus', targetType:'生產', output:'production', amount:3 },
+      { type:'buildingBonus', targetType:'文化', output:'culturePoints', amount:-1 }
+    ]
+  },
+  // ---- 發展（科技、文化）----
+  oral_tradition: {
+    name: '口述傳統', icon: '🗣️', category: 'development', unlockedBy: 'folklore', obsoleteEra: 2,
+    desc: '長老把故事與知識一代代口耳相傳。',
+    effects: [
+      { type:'empireYield', output:'culturePoints', amount:2 },
+      { type:'empireYield', output:'techPoints', amount:1 }
+    ]
+  },
+  academic_freedom: {
+    name: '學術自由', icon: '🎓', category: 'development', unlockedBy: 'scholarship',
+    desc: '學者可以自由研究與辯論，研究機構蓬勃發展。',
+    effects: [ { type:'buildingBonus', targetType:'科技', output:'techPoints', amount:2 } ]
+  },
+  enlightened_spirit: {
+    name: '啟蒙精神', icon: '💡', category: 'development', unlockedBy: 'enlightenment',
+    desc: '理性與藝術並重，文化設施成為城市的驕傲。',
+    effects: [ { type:'buildingBonus', targetType:'文化', output:'culturePoints', amount:2 } ]
+  },
+
+  // ---- 由科技樹解鎖（原本是科技節點上的建築加成，改成要放進槽位才生效，數值調高）----
+  currency_reform: {
+    name: '貨幣改革', icon: '🪙', category: 'economy', unlockedBy: 'civic_commerce',
+    desc: '統一幣制，讓商業與金融機構的收入更穩定。',
+    effects: [ { type:'buildingBonus', target:['market','mint','bank'], output:'gold', amount:2 } ]
+  },
+  central_bank: {
+    name: '中央銀行', icon: '🏦', category: 'economy', unlockedBy: 'banking',
+    desc: '由中央銀行調控貨幣，金融機構獲利大增。',
+    effects: [ { type:'buildingBonus', target:['bank','mint','stock_exchange'], output:'gold', amount:3 } ]
+  },
+  crop_rotation_policy: {
+    name: '輪耕制', icon: '🌱', category: 'economy', unlockedBy: 'crop_rotation',
+    desc: '規劃田地輪流休耕，讓土地保持肥沃。',
+    effects: [ { type:'buildingBonus', target:['farm','pasture','greenhouse','vineyard'], output:'food', amount:2 } ]
+  },
+  cold_chain: {
+    name: '冷鏈物流', icon: '🧊', category: 'economy', unlockedBy: 'refrigeration',
+    desc: '冷藏運輸讓糧食能長期保存、送往各地。',
+    effects: [ { type:'buildingBonus', target:['warehouse','cold_storage','greenhouse'], output:'food', amount:2 } ]
+  },
+  assembly_line: {
+    name: '機械化產線', icon: '⚙️', category: 'production', unlockedBy: 'mechanization',
+    desc: '以機器取代人力，礦場與工廠全速運轉。',
+    effects: [ { type:'buildingBonus', target:['factory','mine','iron_mine'], output:'production', amount:2 } ]
+  },
+  rail_logistics: {
+    name: '鐵路運輸', icon: '🚂', category: 'production', unlockedBy: 'railway',
+    desc: '鐵路把原料快速送進工廠與港口。',
+    effects: [ { type:'buildingBonus', target:['factory','railway_station','port'], output:'production', amount:2 } ]
+  },
+  public_schools: {
+    name: '公立學堂', icon: '📖', category: 'development', unlockedBy: 'education',
+    desc: '由城市出資興辦學堂，讓更多孩子讀書識字。',
+    effects: [ { type:'buildingBonus', target:['library','academy','school'], output:'techPoints', amount:2 } ]
+  },
+  public_broadcasting: {
+    name: '公共廣播', icon: '📻', category: 'development', unlockedBy: 'broadcasting',
+    desc: '廣播節目把戲劇與音樂送進每個家庭。',
+    effects: [ { type:'buildingBonus', target:['theater','museum','inn','radio_station'], output:'culturePoints', amount:2 } ]
+  },
+  information_age: {
+    name: '資訊社會', icon: '💻', category: 'development', unlockedBy: 'computing',
+    desc: '電腦與網路讓知識的累積速度倍增。',
+    effects: [ { type:'buildingBonus', target:['library','university','printing_press','data_center'], output:'techPoints', amount:3 } ]
+  },
+  // ---- 擴充：第二批科技／文化節點解鎖的政策卡 ----
+  census: {
+    name: '人口普查', icon: '📋', category: 'development', unlockedBy: 'mathematics', obsoleteEra: 4,
+    desc: '清查戶口與土地，讓官府知道該把資源投到哪裡。',
+    effects: [
+      { type:'empireYield', output:'techPoints', amount:3 }
+    ]
+  },
+  exploration_charter: {
+    name: '探險特許狀', icon: '🧭', category: 'economy', unlockedBy: 'cartography', obsoleteEra: 5,
+    desc: '王室資助遠航，沿海據點帶回香料與黃金。',
+    effects: [
+      { type:'empireYield', output:'gold', amount:6 },
+      { type:'buildingBonus', target:['dock','lighthouse','harbor','port'], output:'gold', amount:2 }
+    ]
+  },
+  pilgrim_tithes: {
+    name: '朝聖獻金', icon: '🙏', category: 'economy', unlockedBy: 'pilgrimage', obsoleteEra: 4,
+    desc: '朝聖者在路上留下奉獻與旅費。',
+    effects: [
+      { type:'buildingBonus', targetType:'信仰', output:'faithPoints', amount:1 },
+      { type:'empireYield', output:'gold', amount:3 }
+    ]
+  },
+  caravan_tolls: {
+    name: '關卡稅', icon: '🚧', category: 'economy', unlockedBy: 'hospitality', obsoleteEra: 5,
+    desc: '在商道關卡向往來商隊收取通行費。',
+    effects: [
+      { type:'empireYield', output:'gold', amount:5 }
+    ]
+  },
+  feudal_levy: {
+    name: '封建徵召', icon: '⚔️', category: 'production', unlockedBy: 'chivalry', obsoleteEra: 4,
+    desc: '領主徵召子民修築城池，但壓縮了文化生活。',
+    effects: [
+      { type:'buildingBonus', target:'town_center', output:'production', amount:2 },
+      { type:'empireYield', output:'culturePoints', amount:-1 }
+    ]
+  },
+  steam_age: {
+    name: '蒸汽時代', icon: '♨️', category: 'production', unlockedBy: 'steam_power',
+    desc: '煙囪林立，蒸汽機日夜運轉。',
+    effects: [
+      { type:'buildingBonus', targetType:'生產', output:'production', amount:2 }
+    ]
+  },
+  free_market: {
+    name: '自由市場', icon: '📈', category: 'economy', unlockedBy: 'economics',
+    desc: '放手讓市場決定價格，商業蓬勃但傳統信仰式微。',
+    effects: [
+      { type:'buildingBonus', targetType:'金幣', output:'gold', amount:3 },
+      { type:'empireYield', output:'faithPoints', amount:-2 }
+    ]
+  },
+  humanist_salons: {
+    name: '人文沙龍', icon: '🖋️', category: 'development', unlockedBy: 'humanism',
+    desc: '學者與藝術家在沙龍中交流思想。',
+    effects: [
+      { type:'buildingBonus', targetType:'文化', output:'culturePoints', amount:2 }
+    ]
+  },
+  national_identity: {
+    name: '民族認同', icon: '🚩', category: 'development', unlockedBy: 'nationalism',
+    desc: '國旗、國歌與共同的歷史記憶。',
+    effects: [
+      { type:'empireYield', output:'culturePoints', amount:5 },
+      { type:'empireYield', output:'techPoints', amount:2 }
+    ]
+  },
+  social_security: {
+    name: '社會保障', icon: '🏥', category: 'economy', unlockedBy: 'social_welfare',
+    desc: '由國家保障每個人的基本生活，代價是財政支出。',
+    effects: [
+      { type:'buildingBonus', targetType:'糧食', output:'food', amount:2 },
+      { type:'empireYield', output:'culturePoints', amount:2 },
+      { type:'empireYield', output:'gold', amount:-4 }
+    ]
+  },
+  green_revolution: {
+    name: '綠色革命', icon: '🌾', category: 'economy', unlockedBy: 'genetics',
+    desc: '改良品種與化肥讓農田產量倍增。',
+    effects: [
+      { type:'buildingBonus', targetType:'糧食', output:'food', amount:3 }
+    ]
+  },
+  automation: {
+    name: '全面自動化', icon: '🤖', category: 'production', unlockedBy: 'robotics',
+    desc: '機器人接手生產線，工廠全天候運轉。',
+    effects: [
+      { type:'buildingBonus', targetType:'生產', output:'production', amount:3 },
+      { type:'buildingBonus', targetType:'科技', output:'techPoints', amount:1 }
+    ]
+  },
+  green_policy: {
+    name: '綠色政策', icon: '♻️', category: 'economy', unlockedBy: 'environmentalism',
+    desc: '限制污染、保護自然，工業產出略降。',
+    effects: [
+      { type:'buildingBonus', targetType:'糧食', output:'food', amount:2 },
+      { type:'buildingBonus', targetType:'特殊', output:'culturePoints', amount:2 },
+      { type:'buildingBonus', targetType:'生產', output:'production', amount:-1 }
+    ]
+  },
+  smart_city: {
+    name: '智慧城市', icon: '🏙️', category: 'development', unlockedBy: 'nanotech',
+    desc: '感測器與奈米材料讓整座城市像一台電腦。',
+    effects: [
+      { type:'buildingBonus', targetType:'科技', output:'techPoints', amount:3 },
+      { type:'empireYield', output:'culturePoints', amount:4 }
+    ]
+  },
+  soft_power: {
+    name: '軟實力', icon: '🎤', category: 'development', unlockedBy: 'pop_culture',
+    desc: '流行文化席捲世界，比軍隊更有影響力。',
+    effects: [
+      { type:'empireYield', output:'culturePoints', amount:8 },
+      { type:'buildingBonus', targetType:'金幣', output:'gold', amount:1 }
+    ]
+  },
+};

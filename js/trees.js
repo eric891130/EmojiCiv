@@ -4,6 +4,8 @@ import { state, message, playSound } from './state.js';
 import { updateDynamicTreeCosts,TECH_TREE, CULTURE_TREE } from './config.js';
 import { availableCardPool} from './game.js';
 import { describeTreeNode } from './effects.js';
+import { onPolicyNodeUnlocked } from './policy.js';
+import { POLICY_CARDS } from './config.js';
 import { showToast, pulseElement } from './anim.js';
 import { layoutTree, edgePath } from './treeLayout.js';
 
@@ -42,7 +44,7 @@ export function renderTree(kind, onNodeClick) {
   const meta = TREES[kind], tree = meta.tree, p = meta.prefix;
   const el = $(meta.containerId);
   if(!el) return;
-  const previousScrollLeft = typeof el.querySelector === 'function' ? (el.querySelector('.tech-tree-scroller')?.scrollLeft || 0) : 0;
+  el._treeResizeObserver?.disconnect();
   el.innerHTML = '';
   $(meta.pointsStatId).textContent = `${meta.icon} ${state[meta.pointsKey]} 點`;
 
@@ -50,11 +52,23 @@ export function renderTree(kind, onNodeClick) {
 
   const scroller = document.createElement('div');
   scroller.className = 'tech-tree-scroller';
-  scroller.style.cssText = 'width:100%; overflow-x:auto; overflow-y:hidden;';
+  scroller.style.cssText = 'width:100%; overflow:hidden;';
 
+  // 樹比面板寬時整張等比縮小到剛好放得下，不出現左右滑桿。
+  // sizer 佔用縮放後的實際大小（讓面板高度正確），wrapper 用 transform 縮放。
+  const sizer = document.createElement('div');
+  sizer.style.cssText = `position:relative; margin:0 auto; width:${layout.width}px; height:${layout.height}px;`;
   const wrapper = document.createElement('div');
   wrapper.className = 'tech-tree-wrapper';
-  wrapper.style.cssText = `position:relative; display:block; padding:0; gap:0; width:${layout.width}px; height:${layout.height}px; margin:0 auto; box-sizing:content-box;`;
+  wrapper.style.cssText = `position:absolute; left:0; top:0; display:block; padding:0; gap:0; width:${layout.width}px; height:${layout.height}px; box-sizing:content-box; transform-origin:0 0;`;
+  const fit = () => {
+    const available = scroller.clientWidth;
+    if(!available) return;   // 分頁還沒顯示：等顯示時 ResizeObserver 會再呼叫
+    const scale = Math.min(1, available / layout.width);
+    wrapper.style.transform = scale < 1 ? `scale(${scale})` : '';
+    sizer.style.width = `${layout.width * scale}px`;
+    sizer.style.height = `${layout.height * scale}px`;
+  };
 
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
@@ -111,9 +125,14 @@ export function renderTree(kind, onNodeClick) {
     wrapper.appendChild(div);
   }
 
-  scroller.appendChild(wrapper);
+  sizer.appendChild(wrapper);
+  scroller.appendChild(sizer);
   el.appendChild(scroller);
-  scroller.scrollLeft = previousScrollLeft;
+  fit();
+  if(typeof ResizeObserver === 'function'){
+    el._treeResizeObserver = new ResizeObserver(fit);
+    el._treeResizeObserver.observe(scroller);
+  }
 }
 
 // ---------- 節點視窗 ----------
@@ -209,8 +228,11 @@ export function unlockSelectedNode(kind, onDone) {
   updateDynamicTreeCosts(TECH_TREE, state.unlockedTechs);
   updateDynamicTreeCosts(CULTURE_TREE, state.unlockedCultures);
 
+  // 解鎖政策卡：獲得一次免費更換政策的機會
+  const newPolicies = onPolicyNodeUnlocked(id);
+
   playSound('research');
-  message(`${meta.successText}：${node.name}！`, false, true);
+  message(`${meta.successText}：${node.name}！${newPolicies.length ? `解鎖政策卡「${newPolicies.map(p => POLICY_CARDS[p].name).join('、')}」，獲得 1 次免費更換政策。` : ''}`, false, true);
   closeTreeModal(kind);
   if(onDone) onDone();
 

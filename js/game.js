@@ -292,6 +292,8 @@ export function calculate(){
     empire.gold -= Math.floor(totalUpkeep * (1 - Math.min(0.9, religion.upkeepDiscount)));
     empire.gold += state.cities.reduce((total, city) => total + (city.currentPopulation || 0), 0);
   }
+  // 政策卡的 empireYield：每回合直接增減全國資源
+  for(const e of activeTreeEffects()) if(e.type === 'empireYield' && empire[e.output] !== undefined) empire[e.output] += e.amount;
 
   for(const city of state.cities){
     const row = rows.get(city.id);

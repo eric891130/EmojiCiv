@@ -19,6 +19,8 @@ import { updateAchievements, renderAchievements } from './achievements.js';
 import { setupUpgradeMap } from './upgradeMap.js';
 import { initDevMode } from './devmode.js';
 import { updateFog, isExplored } from './fog.js';
+import { syncPolicies } from './policy.js';
+import { renderPolicyTab } from './policyView.js';
 
 const $ = id => document.getElementById(id);
 const configProblems = validateCards();
@@ -41,6 +43,8 @@ let pendingDemolish = null;   // {x, y}：已按過一次「拆除」，等待�
 
 function render(){
   renderEpoch++;
+  // 時代演進：進入新時代時記錄，過時的政策卡自動從槽位移除
+  for(const text of syncPolicies()){ addLog(text); showToast(`<b>${text}</b>`, { icon: '📜', ms: 3500 }); }
   const newlyUnlocked = updateAchievements();
   if(newlyUnlocked.length) document.querySelector('.tab-btn[data-tab="achievements"]')?.classList.add('has-reward');
   newlyUnlocked.forEach((achievement, i) => {
@@ -66,6 +70,7 @@ function render(){
     case 'culture': renderTree('culture', id => openTreeModal('culture', id)); break;
     case 'missions': renderMissions(claimMission); break;
     case 'religion': renderReligionTab(render); break;
+    case 'policy': renderPolicyTab(render); break;
 	case 'trade': renderTradeTab(); break;
 	case 'encyclopedia': renderEncyclopedia(); setupUpgradeMap(); break;
 	case 'achievements': renderAchievements(); break;

@@ -11,10 +11,11 @@
 //    target  對象建築：單一 id、id 陣列、或 'any'（任何建築）
 //    targetType  對象建築類型：比對 CARDS[id].type，例如 '生產'、'人口'、'科技'
 // ============================================================================
-import { CARDS, OUTPUTS, LANDFORM_NAMES, BIOME_NAMES, TECH_TREE, CULTURE_TREE } from './config.js';
+import { CARDS, OUTPUTS, LANDFORM_NAMES, BIOME_NAMES, TECH_TREE, CULTURE_TREE, POLICY_CARDS, POLICY_CATEGORIES } from './config.js';
 import { neighbors, buildingsWithin, countMatching, uniqueBuildingTypes, matchesTarget, targetList, riverEdgeCount } from './board.js';
 import { assignedWorkers } from './workers.js';
-import { UNIT_TYPES } from './units.js';   // 與 units.js 互相引用：兩邊都只在函式內使用，載入順序不影響
+import { UNIT_TYPES } from './units.js';
+import { slottedPolicyCards } from './policy.js';   // 與 units.js 互相引用：兩邊都只在函式內使用，載入順序不影響
 
 const buildingInstances = cells => cells.reduce((total, cell) => total + (cell.building ? 1 : 0), 0);
 const matchingInstances = (cells, target, targetType) => cells.reduce((total, cell) =>
@@ -152,6 +153,7 @@ export const TREE_EFFECT_TYPES = {
   unitWaterCrossing: { title: '單位可穿越水域（每格水域消耗 2 移動力）', needs: [], optional: [] },
   effectBoost:    { title: '強化指定建築或類型的某種效果', needs: ['effectType', 'amount'], optional: ['target', 'targetType'] },
   unlockZoom:     { title: '解鎖地圖縮放檔位', needs: ['detail'], optional: [] },
+  empireYield:    { title: '每回合全國資源（政策卡用）', needs: ['output', 'amount'], optional: [] },
   terrainCap:     { title: '提高指定建築的地形加成上限（格數）', needs: ['amount'], optional: ['target', 'targetType'] }
 };
 
@@ -172,6 +174,7 @@ export function activeTreeEffects(){
   for(const tree of TREES) for(const id in tree){
     if(tree[id].unlocked) out.push(...(tree[id].effects || []));
   }
+  for(const card of slottedPolicyCards()) out.push(...(card.effects || []));   // 槽位中的政策卡效果，用法和科技 / 文化效果相同
   return out;
 }
 // 是否已有科技 / 文化讓單位可以穿越水域（unitWaterCrossing）
@@ -213,7 +216,9 @@ export function describeTreeEffect(e) {
 
     case 'buildingBonus': {
       const targets = targetList(e.target);
-      const names = targets.map(id => (CARDS[id] ? `${CARDS[id].emoji} ${CARDS[id].name}` : id)).join('、');
+      const names = e.targetType !== undefined && e.target === undefined
+        ? `${[].concat(e.targetType).join('、')}類建築`
+        : targets.map(id => (CARDS[id] ? `${CARDS[id].emoji} ${CARDS[id].name}` : id)).join('、');
       const outputInfo = OUTPUTS[e.output];
       const outputLabel = outputInfo ? outputInfo.label : e.output;
       const sign = e.amount > 0 ? '+' : '';
@@ -233,6 +238,11 @@ export function describeTreeEffect(e) {
     case 'unlockZoom': {
       const names = { icons: '近景（一次 24 格）', blocks: '遠景（一次 50 格）', colors: '全圖（一次 100 格）' };
       return `解鎖地圖縮放檔位：${names[e.detail] || e.detail}`;
+    }
+
+    case 'empireYield': {
+      const label = OUTPUTS[e.output]?.label || e.output;
+      return `每回合 ${label} ${e.amount > 0 ? '+' : ''}${e.amount}`;
     }
 
     case 'terrainCap': {
@@ -256,9 +266,12 @@ export function describeTreeEffect(e) {
 
 // 自動生成科技/文化節點的效果說明
 export function describeTreeNode(node) {
-  if (!node.effects || !node.effects.length) return '（無特殊效果）';
+  // 這個科技 / 文化節點解鎖的政策卡（政策卡上記著 unlockedBy）
+  const nodeId = Object.keys(CULTURE_TREE).find(id => CULTURE_TREE[id] === node) || Object.keys(TECH_TREE).find(id => TECH_TREE[id] === node);
+  const policies = nodeId ? Object.values(POLICY_CARDS).filter(p => p.unlockedBy === nodeId).map(p => `解鎖政策卡【${p.icon} ${p.name}】（${POLICY_CATEGORIES[p.category]?.name || ''}卡）`) : [];
+  if ((!node.effects || !node.effects.length) && !policies.length) return '（無特殊效果）';
   // 取得每個效果的文字說明陣列
-  const parts = node.effects.map(describeTreeEffect).filter(Boolean);
+  const parts = [...(node.effects || []).map(describeTreeEffect).filter(Boolean), ...policies];
   // 用 <br> 將每個效果隔開換行
   return parts.length ? parts.join('<br>') : '（無特殊效果）';
 }
@@ -378,6 +391,9 @@ function treeBonusesFor(cardId){
     for(const e of node.effects || []){
       if((e.type === 'buildingBonus' || e.type === 'effectBoost') && matchesTarget(cardId, e.target, e.targetType)) out.push({ node, effect: e });
     }
+  }
+  for(const card of slottedPolicyCards()) for(const e of card.effects || []){   // 政策卡的加成也列在卡牌描述裡
+    if((e.type === 'buildingBonus' || e.type === 'effectBoost') && matchesTarget(cardId, e.target, e.targetType)) out.push({ node: { name: `政策：${card.name}` }, effect: e });
   }
   return out;
 }

@@ -10,7 +10,7 @@ import { state } from './state.js';
 import { SIZE } from './config.js';
 
 // 各種單位的視野半徑（格）；沒列的單位視為 1
-export const UNIT_VISION = { scout: 3, settler: 1, merchant: 1 };
+export const UNIT_VISION = { scout: 3, explorer: 4, settler: 1, merchant: 1, caravan: 1 };
 export const CITY_VISION_MARGIN = 1;   // 城市領地再往外看幾格
 
 let visible = new Uint8Array(0);

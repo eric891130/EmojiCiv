@@ -3,7 +3,7 @@
 // ============================================================================
 //  把所有 upgradesTo 畫成一張由左到右的關係圖：左邊是來源，右邊是改造後的目標，
 //  多個來源指向同一個目標 = 共用終點。點選建築會凸顯它的整條改造鏈，並列出每條路線的數值檢查
-//  （目標 Lv.1 基礎數值是否達到來源 Lv.3 的 1.2 倍，規則見 balance.js）。
+//  （目標 Lv.1 基礎數值是否達到來源 Lv.1 的 1.5 倍，規則見 balance.js）。
 //
 //  這個模組自己建立畫面（含樣式），只需要在圖鑑分頁顯示時呼叫 setupUpgradeMap()。
 //  排版沿用 treeLayout.js（科技樹用的同一套分層圖排版）。
@@ -11,11 +11,13 @@
 import { CARDS, RARITY_CONFIG } from './config.js';
 import { layoutTree, edgePath } from './treeLayout.js';
 import { renovationEdges, BALANCE } from './balance.js';
-import { isDevMode } from './devmode.js';
+// 開發者模式是否開啟：看開發者面板在不在畫面上（devmode.js 只存在本機，這裡不直接 import 它）
+const isDevMode = () => !!document.getElementById('devPanel')?.isConnected;
 
 const TYPE_COLORS = {
   '糧食': '#7cdbab', '生產': '#e0a458', '金幣': '#f1c40f', '科技': '#5dade2',
-  '信仰': '#bb8fce', '文化': '#ec7063', '特殊': '#aab7b8'
+  '信仰': '#bb8fce', '文化': '#ec7063', '特殊': '#aab7b8',
+  '居住': '#f5b7b1', '交通': '#85c1e9'
 };
 const colorOf = id => TYPE_COLORS[CARDS[id]?.type] || '#8aa0ab';
 const $ = id => document.getElementById(id);
@@ -85,7 +87,7 @@ function detailHtml(graph){
     const arrow = label === 'in' ? `${other.emoji} ${other.name} → ${card.emoji} ${card.name}` : `${card.emoji} ${card.name} → ${other.emoji} ${other.name}`;
     const target = CARDS[e.to];
     const cost = CARDS[e.from].upgradeCost?.gold ?? target.cost.gold;
-    const verdict = e.v3 <= 0 ? '來源基礎數值 ≤ 0，無法套用規則' : `目標 Lv.1 基礎 <b>${fmt(e.v1)}</b>，需要 ≥ ${fmt(e.need)}（來源 Lv.3 ${fmt(e.v3)} × ${BALANCE.renovationRatio}） ${e.ok ? '✓' : '✗'}`;
+    const verdict = e.v3 <= 0 ? '來源基礎數值 ≤ 0，無法套用規則' : `目標 Lv.1 基礎 <b>${fmt(e.v1)}</b>，需要 ≥ ${fmt(e.need)}（來源 Lv.1 ${fmt(e.v3)} × ${BALANCE.renovationRatio}） ${e.ok ? '✓' : '✗'}`;
     return `<span class="um-edge ${e.ok ? 'ok' : 'bad'}">${arrow}：${verdict}；改造費用 ${cost}◈</span>`;
   };
   return `<h4>${card.emoji} ${card.name} <small style="color:${rarity.color || 'var(--muted)'}">[${rarity.name || card.rarity}]</small> <small style="color:${colorOf(selected)}">${card.type}</small></h4>

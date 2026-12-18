@@ -4,6 +4,7 @@ import { CARDS, TECH_TREE, CULTURE_TREE } from './config.js';
 import { cityOfCell } from './cities.js';
 import { unitsCanCrossWater, activeTreeEffects } from './effects.js';
 import { revealAround, UNIT_VISION } from './fog.js';
+import { transportNetwork, transportOf, isWaterCell } from './roads.js';
 
 export const UNIT_TYPES = {
   settler: {
@@ -89,6 +90,33 @@ export function movementCost(cell, canCrossWater = false, unitType = null){
   return UNIT_TYPES[unitType]?.lightFoot ? Math.min(cost, 2) : cost;
 }
 
+// 從 from 走到 to 的實際花費：
+//   水域：有渡水科技，或是從水上、碼頭系列建築出發才能進入
+//   道路：起點與終點都在路上時，花費減半
+//   機場：兩座機場之間直接運輸，花掉一整回合的移動力（不相鄰的一步）
+export function stepCost(from, to, unitType, ctx){
+  if(!to) return Infinity;
+  if(from && Math.abs(from.x - to.x) + Math.abs(from.y - to.y) > 1){
+    return (transportOf(from) === 'air' && transportOf(to) === 'air') ? (UNIT_TYPES[unitType]?.movement || 1) : Infinity;
+  }
+  if(isWaterCell(to)){
+    if(ctx.canCrossWater || isWaterCell(from) || (from && ctx.net.ports.has(key(from.x, from.y)))) return WATER_COST;
+    return Infinity;
+  }
+  const cost = movementCost(to, false, unitType);
+  if(from && ctx.net.roads.has(key(from.x, from.y)) && ctx.net.roads.has(key(to.x, to.y))) return cost / 2;
+  return cost;
+}
+const moveContext = board => ({ canCrossWater: unitsCanCrossWater(), net: transportNetwork(board) });
+// 沿著路徑（不含起點）加總花費
+function pathCost(unit, path, board){
+  const ctx = moveContext(board);
+  const cells = new Map((board || []).map(cell => [key(cell.x, cell.y), cell]));
+  let from = cells.get(key(unit.x, unit.y)) || { x:unit.x, y:unit.y }, total = 0;
+  for(const cell of path){ total += stepCost(from, cell, unit.type, ctx); from = cell; }
+  return total;
+}
+
 export function unitProductionCost(unitType){
   return Math.max(1, Math.ceil(Number(UNIT_TYPES[unitType]?.productionCost) || 1));
 }
@@ -158,10 +186,10 @@ export function advanceUnitProduction(cities, units, board){
 }
 
 function findPath(unit, destination, board){
-  const canCrossWater = unitsCanCrossWater();
+  const ctx = moveContext(board);
   const cells = new Map((board || []).map(cell => [key(cell.x, cell.y), cell]));
   const start = key(unit.x, unit.y), goal = key(destination.x, destination.y);
-  if(!cells.has(goal) || !Number.isFinite(movementCost(cells.get(goal), canCrossWater, unit.type))) return null;
+  if(!cells.has(goal)) return null;
   const distances = new Map([[start, 0]]), previous = new Map(), pending = new Set([start]);
   while(pending.size){
     let current = null, best = Infinity;
@@ -172,9 +200,11 @@ function findPath(unit, destination, board){
     if(current === null || current === goal) break;
     pending.delete(current);
     const [x, y] = current.split(',').map(Number);
-    for(const [dx, dy] of DIRECTIONS){
-      const nextX = x + dx, nextY = y + dy, next = key(nextX, nextY);
-      const cell = cells.get(next), cost = movementCost(cell, canCrossWater, unit.type);
+    const here = cells.get(current) || { x, y };
+    const neighbors = DIRECTIONS.map(([dx, dy]) => key(x + dx, y + dy));
+    if(transportOf(here) === 'air') ctx.net.airports.forEach(a => { if(a !== here) neighbors.push(key(a.x, a.y)); });
+    for(const next of neighbors){
+      const cell = cells.get(next), cost = stepCost(here, cell, unit.type, ctx);
       if(!Number.isFinite(cost)) continue;
       const candidate = best + cost;
       if(candidate < (distances.get(next) ?? Infinity)){
@@ -191,6 +221,42 @@ function findPath(unit, destination, board){
     path.push(cells.get(at));
   }
   return path.reverse();
+}
+// 單位這回合（剩餘移動力內）可以走到的所有格子，回傳 "x,y" 的 Set（不含起點）
+// 商人不能手動移動，回傳空集合
+export function reachableCells(unit, board = state.board){
+  const result = new Set();
+  if(!unit || UNIT_TYPES[unit.type]?.trade) return result;
+  const budget = Number(unit.movesLeft) || 0;
+  if(budget <= 0) return result;
+  const ctx = moveContext(board);
+  const cells = new Map((board || []).map(cell => [key(cell.x, cell.y), cell]));
+  const start = key(unit.x, unit.y);
+  const distances = new Map([[start, 0]]), pending = new Set([start]);
+  while(pending.size){
+    let current = null, best = Infinity;
+    for(const position of pending){
+      const distance = distances.get(position);
+      if(distance < best){ best = distance; current = position; }
+    }
+    pending.delete(current);
+    const [x, y] = current.split(',').map(Number);
+    const here = cells.get(current) || { x, y };
+    const neighbors = DIRECTIONS.map(([dx, dy]) => key(x + dx, y + dy));
+    if(transportOf(here) === 'air') ctx.net.airports.forEach(a => { if(a !== here) neighbors.push(key(a.x, a.y)); });
+    for(const next of neighbors){
+      const cell = cells.get(next), cost = stepCost(here, cell, unit.type, ctx);
+      if(!Number.isFinite(cost)) continue;
+      const candidate = best + cost;
+      if(candidate > budget + 1e-9) continue;
+      if(candidate < (distances.get(next) ?? Infinity)){
+        distances.set(next, candidate);
+        pending.add(next);
+        if(next !== start) result.add(next);
+      }
+    }
+  }
+  return result;
 }
 // 取得單位到目的地的完整路徑（不含起點）
 export function getUnitPath(unit, board = state.board){
@@ -272,7 +338,7 @@ function settleArrival(unit, board){
   if(toCity.id === fromId) return [];
   const origin = (board || []).find(cell => cell.building === 'town_center' && cityOfCell(cell)?.id === fromId);
   const distance = origin ? Math.abs(origin.x - here.cell.x) + Math.abs(origin.y - here.cell.y) : 0;
-  const gold = rule.base + rule.perCell * distance;
+  const gold = Math.round((rule.base + rule.perCell * distance) * (rule.mult || 1));   // mult：文明的貿易收入加成
   state.gold += gold;
   unit.tradeFrom = toCity.id;
   return [`🧳 ${type.name}從${cityName(fromId)}抵達${toCity.name}，貿易獲得 ${gold} ◈。`];
@@ -283,13 +349,15 @@ function followUnitOrder(unit, board){
   const path = findPath(unit, unit.destination, board);
   if(!path) return { moved:0, arrived:false, error:'目的地目前沒有可通行的四向路線。' };
   const movement = UNIT_TYPES[unit.type]?.movement || 0;
-  unit.movesLeft = Math.max(0, Math.min(movement, Math.floor(Number(unit.movesLeft) || 0)));
+  unit.movesLeft = Math.max(0, Math.min(movement, Number(unit.movesLeft) || 0));
   const events = loadFood(unit, board);
   let moved = 0;
-  const canCrossWater = unitsCanCrossWater();
+  const ctx = moveContext(board);
+  let from = (board || []).find(cell => cell.x === unit.x && cell.y === unit.y) || { x:unit.x, y:unit.y };
   for(const cell of path){
-    const cost = movementCost(cell, canCrossWater, unit.type);
+    const cost = stepCost(from, cell, unit.type, ctx);
     if(cost > unit.movesLeft) break;
+    from = cell;
     unit.x = cell.x; unit.y = cell.y;
     unit.movesLeft -= cost;
     moved++;
@@ -365,12 +433,11 @@ export function previewMerchantMission(unitId, targetCityId, mode = 'gold', boar
   if(here?.city.id === targetCityId) return { error:'商人已經在這座城市。' };
   const path = findPath(unit, center, board);
   if(!path) return { error:'目前沒有可通行的路線（可能需要先研發能渡水的科技）。' };
-  const canCrossWater = unitsCanCrossWater();
-  const cost = path.reduce((total, cell) => total + movementCost(cell, canCrossWater), 0);
+  const cost = pathCost(unit, path, board);
   const turns = Math.max(1, Math.ceil(cost / Math.max(1, type.movement)));
   const fromId = here?.city.id ?? unit.tradeFrom ?? unit.cityId;
   const origin = cityCenter(fromId, board);
-  const gold = type.trade.base + type.trade.perCell * (origin ? Math.abs(origin.x - center.x) + Math.abs(origin.y - center.y) : 0);
+  const gold = Math.round((type.trade.base + type.trade.perCell * (origin ? Math.abs(origin.x - center.x) + Math.abs(origin.y - center.y) : 0)) * (type.trade.mult || 1));
   const carried = Number(unit.cargo) || 0;
   const food = carried > 0 ? carried : here ? Math.min(type.trade.capacity, Math.floor(Math.max(0, (Number(here.city.storedFood) || 0) - (Number(here.city.currentPopulation) || 0)))) : 0;
   return { path: path.map(c => ({ x:c.x, y:c.y })), cells: path.length, cost, turns, gold, food, mode };
@@ -409,7 +476,6 @@ export function unitRouteInfo(unit, board = state.board){
   if(!unit?.destination) return null;
   const path = findPath(unit, unit.destination, board);
   if(!path) return null;
-  const canCrossWater = unitsCanCrossWater();
-  const cost = path.reduce((total, cell) => total + movementCost(cell, canCrossWater), 0);
+  const cost = pathCost(unit, path, board);
   return { cells: path.length, cost, turns: Math.max(1, Math.ceil(cost / Math.max(1, UNIT_TYPES[unit.type]?.movement || 1))) };
 }

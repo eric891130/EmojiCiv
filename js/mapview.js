@@ -173,13 +173,48 @@ export function drawMap(canvas, vp, data){
     }
   }
 
-  // 4) 建築
+  // 3.5) 道路（交通建築鋪出的路）
+  if(data.roads && data.roads.size && detail !== 'blocks-lite'){
+    ctx.strokeStyle = 'rgba(214,170,110,.9)'; ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(1, cell * 0.18);
+    ctx.beginPath();
+    for(let y = vp.y0; y < vp.y0 + vp.w; y++) for(let x = vp.x0; x < vp.x0 + vp.w; x++){
+      if(!data.roads.has(`${x},${y}`)) continue;
+      const c = at(x, y); if(!c || (data.fogOf && data.fogOf(c) === 0)) continue;
+      const cx = X(x) + cell / 2, cy = Y(y) + cell / 2;
+      let linked = false;
+      for(const [dx, dy] of [[1, 0], [0, 1]]){
+        if(!data.roads.has(`${x + dx},${y + dy}`)) continue;
+        ctx.moveTo(cx, cy); ctx.lineTo(cx + dx * cell, cy + dy * cell); linked = true;
+      }
+      if(!linked){ ctx.moveTo(cx, cy); ctx.lineTo(cx + 0.01, cy); }
+    }
+    ctx.stroke();
+  }
+
+  // 3.8) 選取單位這回合可以走到的格子：變亮並加框
+  if(data.reach && data.reach.size && detail !== 'colors'){
+    ctx.fillStyle = 'rgba(255,236,140,.30)'; ctx.strokeStyle = 'rgba(255,226,110,.85)';
+    ctx.lineWidth = Math.max(1, cell * 0.06);
+    for(const k of data.reach){
+      const [x, y] = k.split(',').map(Number);
+      if(x < vp.x0 || y < vp.y0 || x >= vp.x0 + vp.w || y >= vp.y0 + vp.w) continue;
+      const c = at(x, y); if(!c || (data.fogOf && data.fogOf(c) === 0)) continue;
+      const inset = Math.max(0.5, cell * 0.05);
+      ctx.fillRect(X(x) + inset, Y(y) + inset, cell - inset * 2, cell - inset * 2);
+      if(cell >= 6) ctx.strokeRect(X(x) + inset, Y(y) + inset, cell - inset * 2, cell - inset * 2);
+    }
+  }
+
+  // 4) 建築（單位 emoji 模式下，有單位站著的格子把建築畫暗）
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const unitCells = data.unitEmoji ? new Set(data.units.map(u => `${u.x},${u.y}`)) : null;
   for(let y = vp.y0; y < vp.y0 + vp.w; y++) for(let x = vp.x0; x < vp.x0 + vp.w; x++){
     const c = at(x, y); if(!c) continue;
     const building = c.building || c.construction;
     if(!building) continue;
     const cx = X(x) + cell / 2, cy = Y(y) + cell / 2;
+    ctx.globalAlpha = unitCells?.has(`${x},${y}`) && detail !== 'colors' ? 0.3 : 1;
     if(detail === 'icons'){
       ctx.font = `${Math.floor(cell * 0.62)}px system-ui, "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
       ctx.fillText(c.building ? data.emojiOf(c) : '🏗️', cx, cy);
@@ -195,11 +230,19 @@ export function drawMap(canvas, vp, data){
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
     }
   }
+  ctx.globalAlpha = 1;
 
-  // 5) 單位（近景、遠景）
+  // 5) 單位（近景、遠景）：預設畫小圓點；emoji 模式在近景直接畫單位 emoji
   if(detail === 'icons' || detail === 'blocks'){
     for(const u of data.units){
       if(u.x < vp.x0 || u.y < vp.y0 || u.x >= vp.x0 + vp.w || u.y >= vp.y0 + vp.w) continue;
+      if(data.unitEmoji && detail === 'icons'){
+        const cx = X(u.x) + cell / 2, cy = Y(u.y) + cell / 2;
+        if(data.selectedUnitId === u.id){ ctx.strokeStyle = '#d4a017'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, cell * 0.42, 0, Math.PI * 2); ctx.stroke(); }
+        ctx.font = `${Math.floor(cell * 0.7)}px system-ui, "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+        ctx.fillText(data.unitEmoji(u), cx, cy);
+        continue;
+      }
       const rad = Math.max(2.5, cell * 0.2);
       ctx.beginPath(); ctx.arc(X(u.x) + cell / 2, Y(u.y) + cell * 0.3, rad, 0, Math.PI * 2);
       ctx.fillStyle = data.unitColor(u); ctx.fill();

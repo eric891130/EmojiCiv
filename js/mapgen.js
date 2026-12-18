@@ -10,13 +10,14 @@
 //    4. 溫度          越高越冷，再加一個隨機方向的冷熱梯度
 //    5. 地貌          依溫度 / 濕度「依排名」分配，所以每張圖的地貌比例都一樣穩定（與舊版相同）
 //    6. 起始位置      找靠水或河、周圍有空地的位置放農田，兩座營地放在旁邊
+//    6b. 特殊資源     依 config.js 的 RESOURCES 撒在符合條件的空地上（獨立亂數流，不影響其他階段）
 //    7. 品質檢查      不合格就換下一個種子（最多 MAX_ATTEMPTS 次），仍不合格取最好的一次
 //    8. 回傳地圖與種子
 //
 //  generateMap(seed) → { map, seed, attempt, attempts, ok, checks }
 //  所有調整數值都集中在下面的 MAP_CONFIG。
 // ============================================================================
-import { SIZE, CARDS } from './config.js';
+import { SIZE, CARDS, RESOURCES } from './config.js';
 
 export const MAP_CONFIG = {
   // 地形比例（與舊版相同）
@@ -316,6 +317,20 @@ function placeStart(rng, map) {
 }
 
 // ---------- 7. 品質檢查 ----------
+// ---------- 6b. 特殊資源 ----------
+// 每種資源在符合條件（地形 / 地貌、沒有建築）的格子裡隨機挑 share 比例；每格最多一種。
+// 舊存檔沒有資源欄位時，save.js 也會用地圖種子呼叫這裡補上。
+export function placeResources(rng, map) {
+  for (const c of map) if (c.resource === undefined) c.resource = null;
+  for (const id of Object.keys(RESOURCES)) {
+    const r = RESOURCES[id];
+    const cand = map.filter(c => !c.resource && !c.building && !c.construction &&
+      (!r.landforms || r.landforms.includes(c.landform)) && (!r.biomes || r.biomes.includes(c.biome)));
+    for (let i = cand.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [cand[i], cand[j]] = [cand[j], cand[i]]; }
+    cand.slice(0, Math.round(cand.length * r.share)).forEach(c => { c.resource = id; });
+  }
+}
+
 function components(map, landform) {
   const seen = new Set(), sizes = [];
   for (let i = 0; i < (SIZE * SIZE); i++) {
@@ -372,7 +387,7 @@ function* buildSteps(seed, attempt) {
   yield 1;
   const map = Array.from({ length: (SIZE * SIZE) }, (_, i) => ({
     x: i % SIZE, y: Math.floor(i / SIZE), landform: landform[i], biome: landform[i] === 'water' ? 'water' : 'grassland',
-    riverEdges: [], building: null, level: 1, stats: {}
+    riverEdges: [], building: null, level: 1, resource: null, stats: {}
   }));
   writeRivers(map, buildRivers(stream(seed, attempt, 2), height, landform));                    // 2
   yield 2;
@@ -382,6 +397,7 @@ function* buildSteps(seed, attempt) {
   assignBiomes(stream(seed, attempt, 5), map, height, moisture, temperature);                   // 5
   yield 4;
   placeStart(stream(seed, attempt, 6), map);                                                    // 6
+  placeResources(stream(seed, attempt, 7), map);                                                // 6b
   yield 5;
   return { map, report: evaluateMap(map) };                                                     // 7
 }

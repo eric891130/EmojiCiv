@@ -15,7 +15,10 @@ import { CARDS, OUTPUTS, LANDFORM_NAMES, BIOME_NAMES, TECH_TREE, CULTURE_TREE, P
 import { neighbors, buildingsWithin, countMatching, uniqueBuildingTypes, matchesTarget, targetList, riverEdgeCount } from './board.js';
 import { assignedWorkers } from './workers.js';
 import { UNIT_TYPES } from './units.js';
-import { slottedPolicyCards } from './policy.js';   // 與 units.js 互相引用：兩邊都只在函式內使用，載入順序不影響
+import { slottedPolicyCards } from './policy.js';
+import { computePower, describePower } from './power.js';
+import { visibleResource, resourceMatches } from './resources.js';
+import { civEffects, currentCiv } from './civs.js';   // 文明的全局效果（和 units.js 一樣只在函式內使用）   // 與 units.js 互相引用：兩邊都只在函式內使用，載入順序不影響
 
 const buildingInstances = cells => cells.reduce((total, cell) => total + (cell.building ? 1 : 0), 0);
 const matchingInstances = (cells, target, targetType) => cells.reduce((total, cell) =>
@@ -175,6 +178,7 @@ export function activeTreeEffects(){
     if(tree[id].unlocked) out.push(...(tree[id].effects || []));
   }
   for(const card of slottedPolicyCards()) out.push(...(card.effects || []));   // 槽位中的政策卡效果，用法和科技 / 文化效果相同
+  out.push(...civEffects());   // 開局選擇的文明加成
   return out;
 }
 // 是否已有科技 / 文化讓單位可以穿越水域（unitWaterCrossing）
@@ -198,7 +202,7 @@ export function describeTreeEffect(e) {
       const mode = e.mode || 'addPool';
 
       if (mode === 'upgradeOnly') {
-        return `解鎖建築【${targetName}】（僅限升級獲得，不加入抽牌卡池）`;
+        return `解鎖建築【${targetName}】（僅限改造取得；第一次改造出來後加入抽牌卡池）`;
       } else if (mode === 'replacePool') {
         const replaceCard = CARDS[e.replaces];
         const replaceName = replaceCard ? `${replaceCard.emoji} ${replaceCard.name}` : e.replaces;
@@ -331,6 +335,13 @@ export function computeCellStats(board){
     if(!c.building) continue;
     for(const b of bonuses) if(matchesTarget(c.building, b.target, b.targetType)) c.stats[b.output] += b.amount * effectFactor(c, b.output, b.amount);
   }
+  // 第 3b 輪：地塊特殊資源（建築分類符合才有加成；戰略資源要研究對應科技才生效）
+  for(const c of board){
+    const res = visibleResource(c);
+    if(!resourceMatches(res, c.building)) continue;
+    for(const [output, amount] of Object.entries(res.bonus)) c.stats[output] += amount * effectFactor(c, output, amount);
+  }  // 第 4 輪：電力（電氣化後，通電的建築獲得 power.bonus）
+  computePower(board, effectFactor);
 }
 
 // 建造某建築「當下」會一次性獲得什麼：回傳 { output: 數量 }（只含非 0 的項目）
@@ -395,6 +406,10 @@ function treeBonusesFor(cardId){
   for(const card of slottedPolicyCards()) for(const e of card.effects || []){   // 政策卡的加成也列在卡牌描述裡
     if((e.type === 'buildingBonus' || e.type === 'effectBoost') && matchesTarget(cardId, e.target, e.targetType)) out.push({ node: { name: `政策：${card.name}` }, effect: e });
   }
+  const civ = currentCiv();
+  for(const e of civEffects()){   // 文明加成也列在卡牌描述裡
+    if((e.type === 'buildingBonus' || e.type === 'effectBoost') && matchesTarget(cardId, e.target, e.targetType)) out.push({ node: { name: `文明：${civ.name}` }, effect: e });
+  }
   return out;
 }
 
@@ -416,6 +431,21 @@ export function describeCard(card){
       desc += '；建造時保留森林。';
     }
   }
+
+  // 2.4 文明專屬建築
+  if(card.civUnique) desc += `<span class="card-civ" style="display:block;margin-top:3px;color:#f6c177">${card.civUnique}</span>`;
+
+  // 2.5 電力（發電 / 用電）
+  const powerText = describePower(card, OUTPUTS);
+  if(powerText) desc += `<span class="card-power" style="display:block;margin-top:3px;color:#f4d35e">${powerText}</span>`;
+
+  // 2.6 交通建築
+  const TRANSPORT_TEXT = {
+    road: '🛣️ 交通：鋪路連到本城的城鎮中心與最近的另一座城市，單位走在道路上只花一半行動力。',
+    port: '⚓ 交通：站在這裡的單位可以直接出海（不需要航海科技）。',
+    air: '✈️ 交通：機場之間可以單點運輸，花掉單位一整回合的移動力。'
+  };
+  if(TRANSPORT_TEXT[card.transport]) desc += `<span class="card-transport" style="display:block;margin-top:3px;color:#9fd3ff">${TRANSPORT_TEXT[card.transport]}</span>`;
 
   // 3. 已解鎖科技 / 文化帶來的加成（解鎖後卡牌描述會自動更新）
   if(tree.length){

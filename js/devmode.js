@@ -15,6 +15,7 @@ import { declareVictory } from './victory.js';
 import { MISSION_TEMPLATES } from './missions.js';
 import { applySave } from './save.js';
 import { revealAll } from './fog.js';
+import { createAutoplay, AUTOPLAY_STRATEGIES } from './autoplay.js';
 
 const FLAG_KEY = 'cardCityDevMode';
 const DEV_SNAP_KEY = 'cardCityDevSnapshots';
@@ -300,6 +301,22 @@ function buildPanel() {
       btn('文化勝利', () => act(() => forceVictory('culture')))),
     small('直接宣告勝利並顯示結算畫面；要測正常流程請用「解鎖科技/文化」+「回合數」。'),
     el('div', { className: 'dev-row' }, btn('取消勝利（繼續遊玩）', () => act(() => { state.gameOver = false; delete state.victory; })))));
+
+  // 🤖 自動遊玩（觀戰）：機器人照 tools/sim.mjs 的邏輯，在畫面上一步一步玩
+  const apStatus = el('div', { className: 'dev-info', textContent: '尚未開始' });
+  const apBtn = btn('▶ 開始', () => { if (autoplay.running) autoplay.stop(); else autoplay.start(); });
+  const autoplay = createAutoplay({ render: () => { ctx.render(); refreshInfo(); }, showGameEnd: ctx.showGameEnd,
+    onStatus: (text, running) => { apStatus.textContent = text; apBtn.textContent = running ? '⏸ 暫停' : '▶ 開始'; } });
+  const apStrat = el('select', { onchange: () => autoplay.setStrategy(apStrat.value) });
+  for (const [id, s] of Object.entries(AUTOPLAY_STRATEGIES)) apStrat.append(el('option', { value: id, textContent: s.name }));
+  const apSpeed = el('select', { onchange: () => autoplay.setSpeed(Number(apSpeed.value)) });
+  for (const [ms, t] of [[3000, '慢（3 秒）'], [1500, '普通（1.5 秒）'], [600, '快（0.6 秒）'], [150, '極快（0.15 秒）']]) apSpeed.append(el('option', { value: ms, textContent: t, selected: ms === 1500 }));
+  panel.append(section('🤖 自動遊玩（觀戰）',
+    el('div', { className: 'dev-row' }, el('span', { className: 'dev-lbl', textContent: '策略' }), apStrat),
+    el('div', { className: 'dev-row' }, el('span', { className: 'dev-lbl', textContent: '速度' }), apSpeed),
+    el('div', { className: 'dev-row' }, apBtn, btn('⏭ 只做一步', () => autoplay.step())),
+    apStatus,
+    small('每隔一段時間做一個動作：研究、建造、升級、改造、派工、開分城、結束回合。畫面下方會顯示正在做什麼。')));
 
   const snapBox = el('div', { className: 'dev-snaps' });
   panel.append(section('💾 快照 / 種子', snapBox,

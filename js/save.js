@@ -4,11 +4,13 @@
 // 【存檔不跨版本】只有「同一個遊戲版本」寫的存檔才讀得進來；版本不同一律不讀、也不遷移，
 // 請玩家開新的一局。這樣改規則、改數值、改資料結構時都不必再顧慮舊存檔。
 import { state, setState } from './state.js';
-import { TECH_TREE, CULTURE_TREE, SHOP_ITEMS, SIZE, LEGACY_MAP_SIZE, setMapSize, VERSION, SAVE_KEY, CARDS, LANDFORM_NAMES, BIOME_NAMES, updateDynamicTreeCosts } from './config.js';
+import { TECH_TREE, CULTURE_TREE, SHOP_ITEMS, SIZE, LEGACY_MAP_SIZE, setMapSize, VERSION, SAVE_KEY, CARDS, LANDFORM_NAMES, BIOME_NAMES, RESOURCES, updateDynamicTreeCosts } from './config.js';
+import { placeResources, makeRng } from './mapgen.js';
 import { getRandomMissions } from './game.js';
 import { findMissionTemplate } from './missions.js';
 import { seedLegacyWorkers, normalizeWorkerAssignments } from './workers.js';
 import { UNIT_TYPES } from './units.js';
+import { CIVILIZATIONS, applyCivilization } from './civs.js';
 
 export function writeSave() {
   const saveData = { gameVersion: VERSION, state, techTree: {}, cultureTree: {} };
@@ -22,7 +24,10 @@ export function writeSave() {
 export function readSave() {
   const previousSize = SIZE;
   const result = readSaveInner();
-  if(result.error) setMapSize(previousSize);
+  if(result.error){
+    setMapSize(previousSize);
+    applyCivilization(state?.civ ?? null);   // 讀檔失敗：還原目前這局的文明資料
+  }
   return result;
 }
 
@@ -49,6 +54,9 @@ function readSaveInner() {
     if(!Array.isArray(data.state.cities)) {
       return { error: '此存檔是舊的資料格式（沒有城市資料），無法讀取。請開始新的一局。' };
     }
+    const civ = data.state.civ ?? null;
+    if(civ !== null && !Object.hasOwn(CIVILIZATIONS, civ)) return { error: '存檔格式不正確：文明資料無效。' };
+    applyCivilization(civ);   // 先套用存檔的文明（單位移動力等），驗證才會用正確的數值
     const validationError = validateSaveData(data);
     if(validationError) return { error: validationError };
     return { data };
@@ -87,7 +95,7 @@ function validateSaveData(data) {
     const type = UNIT_TYPES[unit?.type];
     return !unit || typeof unit.id !== 'string' || !type || !s.cities.some(city => city.id === unit.cityId) ||
       !Number.isInteger(unit.x) || !Number.isInteger(unit.y) || unit.x < 0 || unit.y < 0 || unit.x >= SIZE || unit.y >= SIZE ||
-      !Number.isInteger(unit.movesLeft) || unit.movesLeft < 0 || unit.movesLeft > type.movement ||
+      !Number.isFinite(unit.movesLeft) || unit.movesLeft < 0 || unit.movesLeft > type.movement ||
       (unit.mode !== undefined && !['gold', 'food'].includes(unit.mode)) || (unit.cargo !== undefined && (!Number.isFinite(unit.cargo) || unit.cargo < 0)) ||
       (unit.destination != null && (!Number.isInteger(unit.destination.x) || !Number.isInteger(unit.destination.y) || unit.destination.x < 0 || unit.destination.y < 0 || unit.destination.x >= SIZE || unit.destination.y >= SIZE));
   }) || new Set(s.units.map(unit => unit.id)).size !== s.units.length)) return '存檔格式不正確：單位位置或資料無效。';
@@ -98,6 +106,7 @@ function validateSaveData(data) {
     return cell && typeof cell === 'object' && cell.x === x && cell.y === y &&
       Object.hasOwn(LANDFORM_NAMES, cell.landform) && Object.hasOwn(BIOME_NAMES, cell.biome) &&
       (cell.workers === undefined || (Number.isInteger(cell.workers) && cell.workers >= 0)) &&
+      (cell.resource == null || Object.hasOwn(RESOURCES, cell.resource)) &&
       (cell.building == null || Object.hasOwn(CARDS, cell.building)) &&
       (cell.construction === undefined || (cell.building == null && (cell.construction.kind === 'production'
         ? typeof cell.construction.projectId === 'string' && Object.hasOwn(CARDS, cell.construction.buildingId) && !CARDS[cell.construction.buildingId].isTownCenter && Number.isInteger(cell.construction.turnsRemaining) && cell.construction.turnsRemaining >= 0
@@ -149,9 +158,14 @@ export function applySave(data) {
     const savedOrder = Array.isArray(city.productionOrder) ? city.productionOrder.filter(id => allProductionIds.includes(id)) : [];
     city.productionOrder = [...new Set([...savedOrder, ...allProductionIds.filter(id => !savedOrder.includes(id))])];
   }
+  // 舊存檔沒有特殊資源欄位：用地圖種子補撒在目前的空地上（同一份存檔每次補出來的結果都一樣）
+  if(!data.state.board.some(cell => cell.resource !== undefined)){
+    placeResources(makeRng(((Number(data.state.mapSeed) || 0) ^ 0x7E50CE5) >>> 0), data.state.board);
+  }
   setState(data.state);
   state.units = Array.isArray(state.units) ? state.units : [];
   state.selectedUnitId = null;
+  state.renovatedUnlocks = Array.isArray(state.renovatedUnlocks) ? state.renovatedUnlocks.filter(id => Object.hasOwn(CARDS, id)) : [];
   // 先全部重置，避免殘留上一局的解鎖狀態
   for(const id in TECH_TREE) TECH_TREE[id].unlocked = !!(data.techTree && data.techTree[id]);
   for(const id in CULTURE_TREE) CULTURE_TREE[id].unlocked = !!(data.cultureTree && data.cultureTree[id]);

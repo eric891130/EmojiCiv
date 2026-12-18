@@ -6,7 +6,7 @@ import { flashStats, showTurnBanner, confetti, showToast, glowElement } from './
 import { claimMissionReward } from './missions.js';
 import { renderReligionTab, upgradeReligion, renameReligion, getReligion, religionName, religionLevel, equipAffix, unequipAffix } from './religion.js';
 import { activeCity, getCities, getCity, pickEventCity, cityOfCell, setActiveCity } from './cities.js';
-import { panView, zoomView, renderBoard, renderHand, renderMissions, focusProductionItem, updateAllTabNotifications, renderLog, renderBuildingInfo, renderProductionPanel, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, resetEncyclopediaFilters, setMerchantChoice } from './render.js';
+import { panView, zoomView, renderBoard, renderHand, renderMissions, focusProductionItem, updateAllTabNotifications, renderLog, renderBuildingInfo, renderProductionPanel, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, resetEncyclopediaFilters, setMerchantChoice, getUnitDisplayMode, setUnitDisplayMode } from './render.js';
 import { TREES, renderTree, openTreeModal, closeTreeModal, unlockSelectedNode } from './trees.js';
 import { writeSave, readSave, applySave } from './save.js';
 import { initKeyboard, SHORTCUT_LIST } from './keys.js';
@@ -17,10 +17,10 @@ import { UNIT_TYPES, setMerchantMode, dispatchMerchant, cancelMerchantMission } 
 import { renderVictoryTab, holdCultureFestival, victoryTitle, victoryText, techVictoryStatus, declareVictory } from './victory.js';
 import { updateAchievements, renderAchievements } from './achievements.js';
 import { setupUpgradeMap } from './upgradeMap.js';
-import { initDevMode } from './devmode.js';
 import { updateFog, isExplored } from './fog.js';
 import { syncPolicies } from './policy.js';
 import { renderPolicyTab } from './policyView.js';
+import { CIVILIZATIONS, CIV_IDS, applyCivilization, currentCiv } from './civs.js';
 
 const $ = id => document.getElementById(id);
 const configProblems = validateCards();
@@ -61,7 +61,11 @@ function render(){
   renderHand(onHandCardClick, render, onDiscardHandCard);
   $('drawBtn').disabled = state.gold < 3 || state.hand.length >= HAND_LIMIT || state.gameOver;
   const seedNote = $('mapSeedNote');
-  if(seedNote) seedNote.textContent = state.mapSeed === undefined ? '' : `🗺️ 地圖種子：${state.mapSeed}`;
+  if(seedNote){
+    const civ = currentCiv();
+    seedNote.textContent = [civ ? `${civ.emoji} ${civ.name}` : '', state.mapSeed === undefined ? '' : `🗺️ 地圖種子：${state.mapSeed}`].filter(Boolean).join('　');
+    seedNote.title = civ ? `${civ.name}：${civ.bonus}\n${civ.unique}` : '';
+  }
   updateAllTabNotifications();
 
   switch(currentTab){
@@ -145,7 +149,6 @@ function renderCityTab(){
   if(productionCity) renderProductionPanel(onQueueConstruction, onReorderConstruction, onQueueSettler, productionCity);
 
   $('endTurnBtn').disabled = state.gameOver;
-  $('cancelBtn').disabled = !state.selected && !state.selectedUnitId && !state.inspectedCell;
 }
 
 function tradeTier(){
@@ -630,8 +633,45 @@ function setLoading(fraction, stage){
 function hideLoading(){ $('loadingOverlay').hidden = true; }
 const nextFrame = () => new Promise(resolve => setTimeout(resolve, 0));
 
+// ===== 文明選擇 =====
+// 開新局前先選文明；選完才生成地圖。canCancel = 已有進行中的遊戲，可以取消回到原本的局
+function openCivPicker(){
+  const grid = $('civGrid');
+  const cards = CIV_IDS.map(id => {
+    const civ = CIVILIZATIONS[id];
+    return `<button type="button" class="civ-card" data-civ="${id}">
+      <span class="civ-emoji">${civ.emoji}</span>
+      <b>${civ.name}</b><small>${civ.theme}</small>
+      <span class="civ-line">✨ ${civ.bonus}</span>
+      <span class="civ-line">⭐ ${civ.unique}</span>
+    </button>`;
+  });
+  cards.push(`<button type="button" class="civ-card civ-random" data-civ="random">
+      <span class="civ-emoji">🎲</span><b>隨機</b><small>從上面 ${CIV_IDS.length} 個文明隨機挑一個</small></button>`);
+  grid.innerHTML = cards.join('');
+  $('civModalCancel').hidden = !state;
+  $('civModalBackdrop').classList.add('show');
+}
+function closeCivPicker(){ $('civModalBackdrop').classList.remove('show'); }
+$('civGrid').addEventListener('click', ev => {
+  const btn = ev.target.closest('[data-civ]');
+  if(!btn) return;
+  const civId = btn.dataset.civ === 'random' ? CIV_IDS[Math.floor(Math.random() * CIV_IDS.length)] : btn.dataset.civ;
+  closeCivPicker();
+  startGame(civId);
+});
+$('civModalCancel').addEventListener('click', () => { if(state) closeCivPicker(); });
+$('civModalLoad').addEventListener('click', () => {
+  const result = readSave();
+  if(result.error) return message(result.error, true);
+  closeCivPicker();
+  applySave(result.data);
+  render();
+  message('已成功讀取存檔。', false, true);
+});
+
 let starting = false;
-async function startGame(){
+async function startGame(civId = null){
   if(starting) return;
   if(configProblems.length){
     console.error(`設定有 ${configProblems.length} 個問題：\n` + configProblems.join('\n'));
@@ -645,11 +685,13 @@ async function startGame(){
     const mapSeed = pendingUrlSeed ?? randomSeed();
     pendingUrlSeed = null;
     setMapSize(DEFAULT_MAP_SIZE);   // 目前每局固定同一種大小
+    applyCivilization(null);   // 地圖生成只看原始建築資料（文明修改在地圖完成後才套用）
     // 地圖生成占進度條前 90%，其餘是建立遊戲與繪製畫面
     const startingBoard = await terrainMapAsync(mapSeed, (f, stage) => setLoading(f * 0.9, `${stage}…`));
     setLoading(0.92, '建立城市與牌組…');
     await nextFrame();
-    beginGame(startingBoard, mapSeed);
+    applyCivilization(civId);
+    beginGame(startingBoard, mapSeed, civId);
     setLoading(1, '完成');
     await nextFrame();
   } finally {
@@ -657,8 +699,8 @@ async function startGame(){
     starting = false;
   }
 }
-function beginGame(startingBoard, mapSeed){
-  setState(createGameState({ board: startingBoard, mapSeed, unlockedTechs: [...initialTechs], unlockedCultures: [...initialCultures] }));
+function beginGame(startingBoard, mapSeed, civId = null){
+  setState(createGameState({ board: startingBoard, mapSeed, unlockedTechs: [...initialTechs], unlockedCultures: [...initialCultures], civ: civId }));
 
   for(let id in TECH_TREE){ TECH_TREE[id].unlocked = initialTechs.includes(id);}
   for(let id in CULTURE_TREE){ CULTURE_TREE[id].unlocked = initialCultures.includes(id); }
@@ -674,7 +716,8 @@ function beginGame(startingBoard, mapSeed){
   pendingDemolish = null;
   
   render();
-  message('歡迎遊玩 Emoji 文明！');
+  const civ = currentCiv();
+  message(civ ? `歡迎遊玩 Emoji 文明！你帶領的是 ${civ.emoji} ${civ.name}：${civ.bonus}。` : '歡迎遊玩 Emoji 文明！');
 }
 
 function claimMission(instanceId) {
@@ -856,13 +899,6 @@ $('toggleHandBtn').addEventListener('click', event => {
 });
 
 
-$('cancelBtn').addEventListener('click', () => {
-  state.selected = null;
-  state.selectedUnitId = null;
-  state.inspectedCell = null;
-  render();
-  message('已取消目前選取。');
-});
 
 $('cycleBoardIndicatorBtn').addEventListener('click', event => {
   const button = event.currentTarget;
@@ -872,6 +908,15 @@ $('cycleBoardIndicatorBtn').addEventListener('click', event => {
   button.textContent = `棋盤標示：${{ off:'關', output:'產出', population:'人口' }[boardIndicatorMode]}`;
   render();
 });
+
+// 單位顯示：小圓點 ↔ emoji（emoji 模式下同格的建築會變暗）
+const syncUnitDisplayBtn = () => { const b = $('unitDisplayBtn'); if(b) b.textContent = `單位：${getUnitDisplayMode() === 'emoji' ? 'Emoji' : '圓點'}`; };
+$('unitDisplayBtn')?.addEventListener('click', () => {
+  setUnitDisplayMode(getUnitDisplayMode() === 'emoji' ? 'dot' : 'emoji');
+  syncUnitDisplayBtn();
+  render();
+});
+syncUnitDisplayBtn();
 
 $('saveBtn').addEventListener('click', saveGame);$('loadBtn').addEventListener('click', loadGame);
 
@@ -883,12 +928,12 @@ $('soundBtn').addEventListener('click', () => {
 $('restartBtn').addEventListener('click', () => {
   if(confirm('重新開始？')) {
     $('modalBackdrop').classList.remove('show');
-    startGame();
+    openCivPicker();
   }
 });
 
 $('modalRestart').addEventListener('click', () => {$('modalBackdrop').classList.remove('show');
-  startGame();
+  openCivPicker();
 });
 
 $('modalClose').addEventListener('click', () =>$('modalBackdrop').classList.remove('show'));
@@ -1161,7 +1206,8 @@ const MODALS = [   // [視窗 backdrop, 關閉按鈕]；排在前面的優先關
   ['eventModalBackdrop', 'eventModalClose'],
   ['techModalBackdrop', 'techModalClose'],
   ['cultureModalBackdrop', 'cultureModalClose'],
-  ['modalBackdrop', 'modalClose']
+  ['modalBackdrop', 'modalClose'],
+  ['civModalBackdrop', 'civModalCancel']
 ];
 const isShown = id => $(id).classList.contains('show');
 
@@ -1216,7 +1262,7 @@ $('shortcutModalClose').addEventListener('click', () => $('shortcutModalBackdrop
 
 document.title = `Emoji 文明｜城市建造 v${VERSION}`;
 document.querySelectorAll('[data-version]').forEach(el => { el.textContent = 'v' + VERSION; });
-startGame();
+openCivPicker();
 
 // ===== 公告與新手教學邏輯 =====
 
@@ -1292,7 +1338,8 @@ $('noticeModalConfirmBtn').addEventListener('click', () => $('noticeModalBackdro
 $('noticeTabTutorialBtn').addEventListener('click', () => switchNoticeTab('tutorial'));
 $('noticeTabChangelogBtn').addEventListener('click', () => switchNoticeTab('changelog'));
 
-initDevMode({ render, showGameEnd });   // 開發者模式（預設關閉；?dev=1 或 Ctrl+Shift+D 開啟）
+// 開發者模式（預設關閉；?dev=1 開啟）。devmode.js 只放在本機、不上傳 GitHub，所以用動態載入：找不到檔案時直接略過。
+import('./devmode.js').then(m => m.initDevMode({ render, showGameEnd })).catch(() => {});
 // 在遊戲初始化後呼叫檢查
 checkNoticeModalOnLoad();
 renderChangelog();

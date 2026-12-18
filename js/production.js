@@ -10,6 +10,11 @@ export function constructionProductionCost(buildingId){
   return Math.max(1, Math.ceil(Number(card?.productionCost ?? fallback) || 1));
 }
 
+// 用生產力升級：Lv.1→2 為建造成本 ×2、Lv.2→3 為 ×3（和金幣升級的倍率一致）
+export function constructionUpgradeCost(buildingId, level = 1){
+  return constructionProductionCost(buildingId) * (Math.max(1, Number(level) || 1) + 1);
+}
+
 export function constructionTurns(city, buildingId){
   const card = CARDS[buildingId];
   const output = Math.max(1, Number(city?.perTurn?.production) || 1);
@@ -129,4 +134,30 @@ export function advanceConstructionQueues(cities, onComplete){
     syncConstructionMarkers(city);
     if(stalled) continue;
   }
+}
+
+// 把「升級既有建築」排入建設佇列：不占用格子（建築照常運作），完工時等級 +1。
+export function enqueueUpgrade(city, cell){
+  const card = CARDS[cell?.building];
+  if(!city || !cell || !card || card.isTownCenter || card.rarity === 'wonder') return { error:'這座建築不能用生產力升級。' };
+  const level = Number(cell.level) || 1;
+  if(level >= 3) return { error:`${card.name} 已達最高等級 Lv.3。` };
+  city.constructionQueue ||= [];
+  city.unitQueue ||= [];
+  if(city.constructionQueue.some(p => p.upgrade && p.x === cell.x && p.y === cell.y)) return { error:`這座${card.name}已經在生產佇列中等待升級。` };
+  city.productionOrder = [...new Set([...(city.productionOrder || []), ...city.constructionQueue.map(item => item.id), ...city.unitQueue.map(item => item.id)])];
+  city.production = Number(city.production) || 0;
+  const productionCost = constructionUpgradeCost(cell.building, level);
+  const id = `${city.id}-${state.turn}-${city.nextConstructionId || 1}`;
+  city.nextConstructionId = (city.nextConstructionId || 1) + 1;
+  const output = Math.max(1, Number(city.perTurn?.production) || 1);
+  const queuedWork = city.constructionQueue.reduce((sum, p) => sum + Math.max(0, p.productionCost - (Number(p.productionSpent) || 0)), 0);
+  const turnsTotal = Math.max(1, Math.ceil(Math.max(0, queuedWork + productionCost - city.production) / output));
+  const project = {
+    id, cityId:city.id, buildingId:cell.building, x:cell.x, y:cell.y, upgrade:true, fromLevel:level,
+    productionCost, productionSpent:0, goldCost:0, populationCost:0, turnsTotal, turnsRemaining:turnsTotal
+  };
+  city.constructionQueue.push(project);
+  city.productionOrder.push(id);
+  return { project };
 }

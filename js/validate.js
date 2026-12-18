@@ -6,7 +6,7 @@ import { EFFECT_TYPES, TREE_EFFECT_TYPES } from './effects.js';
 import { targetList } from './board.js';
 import { UNIT_TYPES } from './units.js';
 import { createCity } from './cities.js';
-export { validateBalance } from './balance.js';   // 平衡檢查（改造 1.2 倍規則）；與結構檢查分開，不會在遊戲啟動時打擾玩家
+export { validateBalance } from './balance.js';   // 平衡檢查（改造 1.5 倍規則）；與結構檢查分開，不會在遊戲啟動時打擾玩家
 
 // 舊格式欄位 → 新格式欄位的對照（貼舊程式碼進來時，直接告訴你怎麼改）
 const LEGACY_EFFECT_FIELDS = { kind: 'type', key: 'output', category: 'output', value: 'amount' };
@@ -46,7 +46,7 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
     }
   };
 
-  const CARD_FIELDS = ['name', 'emoji', 'type', 'rarity', 'cost', 'upkeep', 'landforms', 'biomes', 'preserveForest', 'requiresRiver', 'upgradesTo', 'upgradeCost', 'buildTurns', 'productionCost', 'productionTurns', 'effects', 'desc', 'isTownCenter'];
+  const CARD_FIELDS = ['name', 'emoji', 'type', 'rarity', 'cost', 'upkeep', 'landforms', 'biomes', 'preserveForest', 'requiresRiver', 'upgradesTo', 'upgradeCost', 'buildTurns', 'productionCost', 'productionTurns', 'effects', 'desc', 'isTownCenter', 'power', 'transport'];
   for (const id in cards) {
     const c = cards[id], at = `CARDS.${id}`;
     if (typeof c.name !== 'string' || !c.name) bad(at, '缺少 name。');
@@ -62,6 +62,7 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
     if(c.productionCost !== undefined && (!isNum(c.productionCost) || c.productionCost < 1)) bad(at, 'productionCost 必須是至少 1 的數字。');
     if(c.productionTurns !== undefined && (!Number.isInteger(c.productionTurns) || c.productionTurns < 1)) bad(at, 'productionTurns 必須是正整數。');
     if(c.rarity === 'wonder' && c.upgradesTo && (Array.isArray(c.upgradesTo) ? c.upgradesTo.length > 0 : true)) bad(at, '奇觀不能設定升級或改造目標。');
+    if(c.transport !== undefined && !['road', 'port', 'air'].includes(c.transport)) bad(at, "transport 只能是 'road'、'port' 或 'air'。");
     if(c.rarity !== 'wonder' && c.buildTurns !== undefined) bad(at, 'buildTurns 只能用於 rarity 為 wonder 的奇觀。');
 
     // 檢查升級目標是否真實存在於 CARDS 中
@@ -83,6 +84,11 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
     if ('terrain' in c) bad(at, 'terrain 已拆成 landforms（地形）與 biomes（地貌）。');
     if ('production' in c) bad(at, '"production" 已移除：固定產出改寫成 effects 裡的 {type:\'points\', output:\'gold\', amount:2}（人口寫 output:\'population\'）。');
     for (const k in c) if (!CARD_FIELDS.includes(k) && k !== 'production') bad(at, `未知的欄位 "${k}"（可用：${CARD_FIELDS.join(' / ')}）。`);
+    if (c.power !== undefined) {   // 電力：{ supply:N } 或 { demand:N, bonus:{ 產出:數量 } }
+      const pw = c.power;
+      if (!pw || typeof pw !== 'object' || (!(pw.supply > 0) && !(pw.demand > 0))) bad(at, 'power 需要 supply（發電量）或 demand（用電量）其中一個正數。');
+      if (pw && pw.demand > 0) for (const k in pw.bonus || {}) if (!(k in OUTPUTS)) bad(at, `power.bonus 的產出 "${k}" 不在 OUTPUTS 裡。`);
+    }
     if (c.effects !== undefined && !Array.isArray(c.effects)) { bad(at, 'effects 必須是陣列。'); continue; }
 
     (c.effects || []).forEach((e, i) => {

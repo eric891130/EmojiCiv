@@ -6,11 +6,14 @@ import { countBuilding, uniqueBuildingTypes, hasRiver } from './board.js';
 import { missionProgress, missionTurnsLeft, rewardText } from './missions.js';
 import { describeCard, computeOnBuild, activeTreeEffects } from './effects.js';
 import { hasResearchableNodes } from './trees.js';
-import { constructionProductionCost, constructionTurns } from './production.js';
+import { constructionProductionCost, constructionUpgradeCost, constructionTurns } from './production.js';
 import { workerCapacity, assignedWorkers, populationPerWorker, cityAssignedPopulation, cityUnassignedWorkers, maxAssignableWorkers } from './workers.js';
 import { fogLevel } from './fog.js';
+import { transportNetwork } from './roads.js';
 import { detectBuildFx, playCellFx, slideUnits } from './anim.js';
-import { UNIT_TYPES, MERCHANT_MODES, merchantMode, isUnitUnlocked, unitUnlockText, canFoundCityWithSettler, getUnitNextStep, getUnitPath, merchantTargets, previewMerchantMission, unitRouteInfo } from './units.js';
+import { powerActive, cityPower } from './power.js';
+import { visibleResource, resourceMatches, describeResource } from './resources.js';
+import { UNIT_TYPES, MERCHANT_MODES, merchantMode, isUnitUnlocked, unitUnlockText, canFoundCityWithSettler, getUnitNextStep, getUnitPath, reachableCells, merchantTargets, previewMerchantMission, unitRouteInfo } from './units.js';
 import { ZOOM_LEVELS, availableLevels, isLevelUnlocked, setFocusProvider, setZoomUnlockCheck, syncViewToBoard, getViewport, setViewChangeHandler, setLevel, zoomBy, panBy, panByCells, stepCells, centerOn, drawMap, cellFromPointer } from './mapview.js';
 
 const $ = id => document.getElementById(id);
@@ -48,6 +51,15 @@ let lastBoardArgs = null;
 let boardResizeObserver = null;
 setViewChangeHandler(() => { if(lastBoardArgs) renderBoard(...lastBoardArgs); });
 
+// 城市電力摘要（電氣化後才顯示）
+function powerSummaryHtml(city){
+  if(!powerActive() || !city) return '';
+  const p = cityPower(city);
+  if(!p.supply && !p.demand) return `<div class="city-power-summary" style="font-size:11px;color:var(--muted);margin-top:4px">⚡ 電力：本城尚無發電或用電建築</div>`;
+  const short = p.demand > p.supply;
+  return `<div class="city-power-summary" style="font-size:11px;margin-top:4px;color:${short ? '#ff8f88' : '#f4d35e'}">⚡ 電力 ${p.used} / ${p.supply}（需求 ${p.demand}）· 通電 ${p.powered} 座${p.unpowered ? ` · <b>未通電 ${p.unpowered} 座</b>` : ''}</div>`;
+}
+
 export function renderBoard(...args){
   renderBoardInner(...args);
   // 建造 / 升級特效（與上次畫面比對，有變化的格子才播放）
@@ -55,10 +67,57 @@ export function renderBoard(...args){
   if(fx.length) playCellFx(document.getElementById('board'), getViewport(), fx);
   slideUnits(state.units || [], document.getElementById('board'), getViewport());
 }
+// 詳細檔位（每格是 DOM 按鈕）的拖曳平移。遠景 / 全圖是 canvas，有自己的拖曳處理。
+// 判斷方式：按下後移動超過 DRAG_THRESHOLD 像素才算拖曳；沒超過就是一般點擊。
+// 拖曳結束後緊接著的那一次 click 會被攔下，所以放開滑鼠時不會誤點到格子。
+const DRAG_THRESHOLD = 6;
+function bindBoardDrag(boardEl){
+  if(boardEl.dataset.dragBound) return;
+  boardEl.dataset.dragBound = '1';
+  let drag = null, suppressClick = false;
+  boardEl.addEventListener('pointerdown', ev => {
+    if(ev.button !== 0 || getViewport().detail !== 'full') return;
+    if(ev.target.closest('button:not(.cell), input, select, a')) return;   // 格子以外的按鈕照常點
+    drag = { x: ev.clientX, y: ev.clientY, moved: false, id: ev.pointerId };
+  });
+  boardEl.addEventListener('pointermove', ev => {
+    if(!drag || ev.pointerId !== drag.id) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if(!drag.moved){
+      if(Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      drag.moved = true;
+      boardEl.setPointerCapture?.(ev.pointerId);
+      boardEl.classList.add('board-dragging');
+      hideCellTip();
+    }
+    const cellPx = boardEl.clientWidth / getViewport().w;
+    const cdx = Math.trunc(dx / cellPx), cdy = Math.trunc(dy / cellPx);
+    if(cdx || cdy){
+      panByCells(-cdx, -cdy);
+      drag.x += cdx * cellPx; drag.y += cdy * cellPx;
+      if(lastBoardArgs) renderBoard(...lastBoardArgs);
+      updateViewLabel();
+    }
+  });
+  const end = ev => {
+    if(!drag || (ev.pointerId !== undefined && ev.pointerId !== drag.id)) return;
+    if(drag.moved){ suppressClick = true; setTimeout(() => { suppressClick = false; }, 0); }
+    boardEl.classList.remove('board-dragging');
+    drag = null;
+  };
+  boardEl.addEventListener('pointerup', end);
+  boardEl.addEventListener('pointercancel', end);
+  // 捕獲階段攔下拖曳後的 click，格子本身的 click 不會被觸發
+  boardEl.addEventListener('click', ev => { if(suppressClick){ ev.stopPropagation(); ev.preventDefault(); suppressClick = false; } }, true);
+}
+
 function renderBoardInner(onCellClick, onCellPointer, onCellLeave, displayMode = 'output', onCellContextMenu){
   const boardEl = document.getElementById('board');
   if (!boardEl) return;
   lastBoardArgs = [onCellClick, onCellPointer, onCellLeave, displayMode, onCellContextMenu];
+  bindBoardDrag(boardEl);
+  // 排在生產佇列中的「用生產力升級」：在格子上標 ⬆️
+  const upgradeSites = new Set((state.cities || []).flatMap(city => (city.constructionQueue || []).filter(p => p.upgrade).map(p => `${p.x},${p.y}`)));
 
   const validDisplayMode = ['off', 'output', 'population'].includes(displayMode) ? displayMode : 'output';
   boardEl.classList.remove('display-mode-off', 'display-mode-output', 'display-mode-population');
@@ -84,6 +143,9 @@ function renderBoardInner(onCellClick, onCellPointer, onCellLeave, displayMode =
     if(!unitsByPosition.has(position)) unitsByPosition.set(position, []);
     unitsByPosition.get(position).push(unit);
   }
+  // 選取單位時，把這回合走得到的格子變亮
+  const reachUnit = (state.units || []).find(u => u.id === state.selectedUnitId);
+  const reach = reachUnit ? reachableCells(reachUnit, state.board) : null;
   const windowCells = [];
   for(let y = vp.y0; y < vp.y0 + vp.w; y++) for(let x = vp.x0; x < vp.x0 + vp.w; x++) windowCells.push(state.board[y * SIZE + x]);
   windowCells.forEach(c=>{
@@ -118,10 +180,16 @@ function renderBoardInner(onCellClick, onCellPointer, onCellLeave, displayMode =
       return;
     }
     if(fog === 1) b.classList.add('fog-seen');
+    if(reach && reach.has(`${c.x},${c.y}`)) b.classList.add('unit-reach');
     
     let terrainIcon={plain:'·',hill:'⌁',water:'≈',mountain:'▲'}[c.landform] || '·';
     let biomeIcon={grassland:'🌱',forest:'🌲',desert:'🏜️',snow:'❄️',water:'🌊',wetland:'🌿'}[c.biome] || '';
-    const riverMarkup=(c.riverEdges||[]).map(dir=>`<span class="river-edge river-${dir.toLowerCase()}" aria-hidden="true"></span>`).join('');
+    // 看得到的特殊資源取代左上角的地形符號
+    const tileResource = visibleResource(c);
+    const terrainMarkup = tileResource
+      ? `<span class="terrain resource-icon" title="${describeResource(tileResource)}（${LANDFORM_NAMES[c.landform]}）">${tileResource.emoji}</span>`
+      : `<span class="terrain" title="${LANDFORM_NAMES[c.landform]}">${terrainIcon}</span>`;
+    const riverMarkup=(c.riverEdges||[]).map(dir=>`<span class="river-edge river-${dir.toLowerCase()}" aria-hidden="true"></span>`).join('') + roadMarkupFor(c);
     const buildingLevel = Math.max(1, Math.min(3, Math.floor(c.level || 1)));
     const buildingEmoji = c.building ? CARDS[c.building].emoji : '';
     const isTownCenter = c.building && CARDS[c.building].isTownCenter;
@@ -139,7 +207,10 @@ function renderBoardInner(onCellClick, onCellPointer, onCellLeave, displayMode =
     const workerPopulationMarkup = workerSlots > 0 && perWorker > 0
       ? `<span class="tile-population" title="工作人口 ${assignedWorkers(c)} / ${workerSlots} 人">人口 ${usedPopulation} / ${workerSlots * perWorker}</span>`
       : '';
-    const tileIndicator = buildingBonus || workerPopulationMarkup ? `<span class="tile-indicator">${buildingBonus}${workerPopulationMarkup}</span>` : '';
+    const upgradeMarkup = c.building && upgradeSites.has(`${c.x},${c.y}`) ? '<span class="tile-upgrade" title="已排入生產佇列升級">⬆️</span>' : '';
+    const powerMarkup = c.powered === true ? '<span class="tile-power" title="已通電" style="color:#f4d35e">⚡</span>'
+      : c.powered === false ? '<span class="tile-power" title="電力不足，未通電" style="opacity:.75;filter:grayscale(1)">🔌</span>' : '';
+    const tileIndicator = buildingBonus || workerPopulationMarkup || powerMarkup || upgradeMarkup ? `<span class="tile-indicator">${upgradeMarkup}${powerMarkup}${buildingBonus}${workerPopulationMarkup}</span>` : '';
     const unitMarkers = (unitsByPosition.get(`${c.x},${c.y}`) || []).map(unit => {
 		const type = UNIT_TYPES[unit.type];
 		if(!type) return '';
@@ -149,16 +220,17 @@ function renderBoardInner(onCellClick, onCellPointer, onCellLeave, displayMode =
 
 	const orderTitle = nextStep ? ` · 下一步 (${nextStep.x}, ${nextStep.y})`: '';
   
-	return `<span class="unit-marker${selected ? ' selected' : ''}"
+	const asEmoji = unitDisplayMode === 'emoji';
+	return `<span class="unit-marker${asEmoji ? ' unit-emoji' : ''}${selected ? ' selected' : ''}"
 		data-unit-id="${unit.id}"
 		style="--unit-color:${type.color}"
 		title="${type.name} · 移動力 ${unit.movesLeft}/${type.movement}${orderTitle}"
-		aria-label="${type.name}">
-	</span>`;
+		aria-label="${type.name}">${asEmoji ? type.emoji : ''}</span>`;
 	}).join('');
     
 	const unitMarkup = unitMarkers ? `<span class="unit-markers">${unitMarkers}</span>` : '';
-    b.innerHTML=`${riverMarkup}${boundaryMarkup}<span class="terrain" title="${LANDFORM_NAMES[c.landform]}">${terrainIcon}</span><span class="biome" title="${BIOME_NAMES[c.biome]}">${biomeIcon}</span>${c.building?`${buildingIcons}<span class="bname"${isTownCenter ? ` style="color:${cityColor}"` : ''}>${buildingName}</span>${tileIndicator}`:siteMarkup}${unitMarkup}`;
+    if(unitMarkers && unitDisplayMode === 'emoji') b.classList.add('has-unit-emoji');
+    b.innerHTML=`${riverMarkup}${boundaryMarkup}${terrainMarkup}<span class="biome" title="${BIOME_NAMES[c.biome]}">${biomeIcon}</span>${c.building?`${buildingIcons}<span class="bname"${isTownCenter ? ` style="color:${cityColor}"` : ''}>${buildingName}</span>${tileIndicator}`:siteMarkup}${unitMarkup}`;
 	
     b.addEventListener('click',event=>{ if(onCellClick) onCellClick(c, event); });
     b.addEventListener('contextmenu',event=>{ if(onCellContextMenu) onCellContextMenu(c, event); else event.preventDefault(); });
@@ -168,6 +240,25 @@ function renderBoardInner(onCellClick, onCellPointer, onCellLeave, displayMode =
     el.appendChild(b);
   });
   renderUnitRoutes(el, vp);
+}
+
+// 單位顯示方式：'dot' 小圓點（預設）或 'emoji' 直接顯示單位 emoji（同格建築會變暗）。記在 localStorage。
+const UNIT_DISPLAY_KEY = 'cardCityUnitDisplay';
+let unitDisplayMode = (() => { try { return localStorage.getItem(UNIT_DISPLAY_KEY) === 'emoji' ? 'emoji' : 'dot'; } catch { return 'dot'; } })();
+export const getUnitDisplayMode = () => unitDisplayMode;
+export function setUnitDisplayMode(mode){
+  unitDisplayMode = mode === 'emoji' ? 'emoji' : 'dot';
+  try { localStorage.setItem(UNIT_DISPLAY_KEY, unitDisplayMode); } catch {}
+}
+
+// 道路：在道路格畫出往相鄰道路格延伸的路面
+function roadMarkupFor(c){
+  const roads = transportNetwork(state.board).roads;
+  if(!roads.has(`${c.x},${c.y}`)) return '';
+  const arms = [['n', 0, -1], ['e', 1, 0], ['s', 0, 1], ['w', -1, 0]]
+    .filter(([, dx, dy]) => roads.has(`${c.x + dx},${c.y + dy}`))
+    .map(([side]) => `<span class="road-arm road-${side}"></span>`).join('');
+  return `<span class="road-mark" aria-hidden="true"><span class="road-hub"></span>${arms}</span>`;
 }
 
 // ===== 遠景：用 Canvas 畫（只畫地塊顏色與河流等少量資訊），格子數多也不會卡 =====
@@ -193,7 +284,10 @@ function renderCanvasBoard(boardEl, vp, args){
     selectedUnitId: state.selectedUnitId,
     inspected: state.inspectedCell,
     valid: selCard ? (c => canPlace(selCard, c)) : null,
-    fogOf: fogLevel
+    fogOf: fogLevel,
+    roads: transportNetwork(state.board).roads,
+    reach: (() => { const u = (state.units || []).find(u => u.id === state.selectedUnitId); return u ? reachableCells(u, state.board) : null; })(),
+    unitEmoji: unitDisplayMode === 'emoji' ? (u => UNIT_TYPES[u.type]?.emoji || '●') : null
   };
   const redraw = () => drawMap(canvas, getViewport(), data);
   redraw();
@@ -273,7 +367,7 @@ function renderViewControls(vp){
     box.innerHTML = levels.map((z, i) => isLevelUnlocked(i)
       ? `<button type="button" class="subtle view-level${i === vp.level ? ' active' : ''}" data-level="${i}" title="一次顯示 ${z.size}×${z.size} 格">${z.label}</button>`
       : `<button type="button" class="subtle view-level locked" data-level="${i}" disabled title="尚未解鎖：${zoomUnlockText(z.detail)}">🔒 ${z.label}</button>`).join('') +
-      `<span class="view-pan"><button type="button" class="subtle" data-pan="-1,0" title="向左 (←)">◀</button><button type="button" class="subtle" data-pan="0,-1" title="向上 (↑)">▲</button><button type="button" class="subtle" data-pan="0,1" title="向下 (↓)">▼</button><button type="button" class="subtle" data-pan="1,0" title="向右 (→)">▶</button><button type="button" class="subtle" data-home title="回到首都">⌂</button></span><span class="view-range" title="目前顯示的座標範圍">(<span id="viewRange"></span>)</span>`;
+      `<span class="view-pan"><button type="button" class="subtle" data-pan="-1,0" title="向左 (←)">◀</button><button type="button" class="subtle" data-pan="0,-1" title="向上 (↑)">▲</button><button type="button" class="subtle" data-pan="0,1" title="向下 (↓)">▼</button><button type="button" class="subtle" data-pan="1,0" title="向右 (→)">▶</button><button type="button" class="subtle" data-home title="回到首都">⌂</button></span>`;
     box.onclick = ev => {
       const btn = ev.target.closest('button'); if(!btn) return;
       if(btn.dataset.level !== undefined) setLevel(Number(btn.dataset.level));
@@ -360,6 +454,10 @@ export function buildPlacementTip(card, cell, pv){
     ? `<div class="tip-cost">升級至 Lv.${pv.upgrade.nextLevel}：卡牌 ${pv.upgrade.cardCost} ◈ + 升級 ${pv.upgrade.extraCost} ◈（共 ${pv.upgrade.totalCost} ◈）</div>`
     : `<div class="tip-cost">建造費用 ${d.cost.gold} ◈${d.cost.pop > 0 ? ` · 每工作人口 ${d.cost.pop}${OUTPUTS.population.icon}` : ''}</div>`;
   if(pv.cityFounding) html += `<div class="tip-muted">在此成立新城市（城鎮中心 Lv.1），取得半徑 ${pv.cityRadius || townCenterRadius(1)} 格內尚未劃分的土地。</div>`;
+  const tipResource = visibleResource(cell);
+  if(tipResource) html += resourceMatches(tipResource, card.type)
+    ? `<div class="tip-muted">✔ 資源加成　${describeResource(tipResource)}</div>`
+    : `<div class="tip-muted">${describeResource(tipResource)}（這座建築分類不符，沒有加成）</div>`;
   if(pv.reason) html += `<div class="tip-warn">⚠ ${pv.reason}</div>`;
   if(pv.delta){
     const section = (title, rowDefs, emptyText) => {
@@ -575,7 +673,9 @@ export function renderProductionPanel(onQueue, onReorder, onQueueUnit, cityOverr
   const inspected = state.inspectedCell;
   const target = inspected && state.board.find(cell => cell.x === inspected.x && cell.y === inspected.y);
   const targetCity = target && cityOfCell(target);
-  const targetReady = !!target && !target.building && !target.construction && targetCity?.id === city.id;
+  const targetUpgradable = !!target && !!target.building && !target.construction && targetCity?.id === city.id
+    && !CARDS[target.building]?.isTownCenter && CARDS[target.building]?.rarity !== 'wonder' && (target.level || 1) < 3;
+  const targetReady = (!!target && !target.building && !target.construction && targetCity?.id === city.id) || targetUpgradable;
   const buildingOptions = buildingIds.map(id => {
   const card = CARDS[id], productionCost = constructionProductionCost(id);
   const turns = constructionTurns(city, id);
@@ -614,7 +714,7 @@ export function renderProductionPanel(onQueue, onReorder, onQueueUnit, cityOverr
     const remaining = project.turnsRemaining;
     const waiting = index === 0 && productionSpent >= project.productionCost;
     return `<article class="production-queue-item" draggable="true" data-project-id="${project.id}" title="拖曳以調整生產順序">
-      <div class="production-queue-heading"><strong><span class="production-drag-handle" aria-hidden="true">⠿</span>${index + 1}. ${isUnit ? unitType?.emoji || '●' : card?.emoji || '🏗️'} ${isUnit ? unitType?.name || project.unitType : card?.name || project.buildingId}</strong><span>${waiting ? '待完成處理' : index === 0 ? `${isUnit ? '訓練中' : '施工中'} · 約 ${remaining} 回合` : `排隊中 · 約 ${remaining} 回合後完成`}</span></div>
+      <div class="production-queue-heading"><strong><span class="production-drag-handle" aria-hidden="true">⠿</span>${index + 1}. ${isUnit ? unitType?.emoji || '●' : card?.emoji || '🏗️'} ${isUnit ? unitType?.name || project.unitType : card?.name || project.buildingId}${project.upgrade ? ` ⬆️ 升級至 Lv.${(project.fromLevel || 1) + 1}` : ''}</strong><span>${waiting ? '待完成處理' : index === 0 ? `${isUnit ? '訓練中' : '施工中'} · 約 ${remaining} 回合` : `排隊中 · 約 ${remaining} 回合後完成`}</span></div>
       <div class="production-progress"><i style="width:${progress}%"></i></div>
       <small>${isUnit ? '部署至城鎮中心' : `位置 (${project.x}, ${project.y})`} · 生產力 ${productionSpent} / ${project.productionCost} ⚙️</small>
     </article>`;
@@ -623,7 +723,7 @@ export function renderProductionPanel(onQueue, onReorder, onQueueUnit, cityOverr
   el.innerHTML = `<div class="production-summary"><strong>${city.name} 生產力</strong><span>${city.production || 0} ⚙️</span><small>每回合 +${city.perTurn?.production || 0} ⚙️</small></div>
     <div class="production-builder"><label for="productionBuildingSelect">選擇生產項目</label><select id="productionBuildingSelect" ${selectableIds.length ? '' : 'disabled'}>${options.trim() ? options : '<option value="">沒有可用項目</option>'}</select>
     <small class="production-item-desc" id="productionItemDesc"></small>
-    <small>${targetReady ? `指定位置：(${target.x}, ${target.y}) · ${city.name}` : '請先選擇本城市領地內的空格作為施工位置。'}</small>
+    <small>${targetUpgradable ? `指定位置：(${target.x}, ${target.y}) 的 ${CARDS[target.building].emoji} ${CARDS[target.building].name} Lv.${target.level || 1}。選擇同樣的建築即可用生產力升級到 Lv.${(target.level || 1) + 1}（${constructionUpgradeCost(target.building, target.level || 1)} ⚙️）。` : targetReady ? `指定位置：(${target.x}, ${target.y}) · ${city.name}` : '請先選擇本城市領地內的空格作為施工位置；選擇已有建築的格子，再選同樣的建築，可以用生產力升級。'}</small>
     <button id="queueBuildingBtn" class="primary" ${state.gameOver || !selectableIds.length ? 'disabled' : ''}>加入生產佇列</button><small>建築、奇觀與單位共用佇列，只消耗生產力（不需金幣），可拖曳項目調整順序。</small></div>
     <div class="production-queue">${queueMarkup}</div>`;
   const buildingSelect = el.querySelector('#productionBuildingSelect');
@@ -739,7 +839,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
   if(!state.inspectedCell) {
     const city = activeCity();
     const assigned = cityAssignedPopulation(city, state.board);
-    el.innerHTML = `<div class="city-population-summary"><b><span class="city-name-text">${city.name}</span> <button class="city-rename-btn" data-city-id="${city.id}" title="幫城市改名" style="padding:0 5px;font-size:11px;border-radius:6px">✏️</button> 人口管理</b><span>總人口 ${city.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(city, state.board)}</span></div><span style="color:var(--muted)">尚未選取格子。點擊棋盤上的格子來查看地形與建築資訊。</span>`;
+    el.innerHTML = `<div class="city-population-summary"><b><span class="city-name-text">${city.name}</span> <button class="city-rename-btn" data-city-id="${city.id}" title="幫城市改名" style="padding:0 5px;font-size:11px;border-radius:6px">✏️</button> 人口管理</b><span>總人口 ${city.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(city, state.board)}</span></div>${powerSummaryHtml(city)}<span style="color:var(--muted)">尚未選取格子。點擊棋盤上的格子來查看地形與建築資訊。</span>`;
     return;
   }
 
@@ -754,6 +854,8 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
   let terrainName = LANDFORM_NAMES[c.landform] || c.landform;
   let biomeName = BIOME_NAMES[c.biome] || c.biome;
   let biomeIcon = {grassland:'🌱',forest:'🌲',desert:'🏜️',snow:'❄️',water:'🌊',wetland:'🌿'}[c.biome] || ''; 
+  const cellResource = visibleResource(c);
+  if(cellResource) terrainIcon = cellResource.emoji;
 
   // 1. 【基本地形資訊】無論如何都會在最上方顯示
   let html = `
@@ -762,6 +864,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
       <div>
         <strong style="font-size:14px; color:var(--text);">地形：${terrainName}</strong>
         <div style="font-size:11px; color:var(--muted);">地貌：${biomeName}</div>
+        ${cellResource ? `<div style="font-size:11px; color:var(--gold);">資源：${describeResource(cellResource)}${c.building ? (resourceMatches(cellResource, c.building) ? '（生效中）' : '（建築分類不符）') : ''}</div>` : ''}
         <div style="font-size:11px; color:var(--muted);">座標 (${c.x}, ${c.y}) · ${cityOfCell(c)?.name || '城鎮中心範圍外'}${c.construction ? (c.construction.kind === 'production' ? ' · 建築施工中' : ' · 奇觀施工中') : c.building ? ' · 已有建築' : ' · 可建造'}</div>
       </div>
     </div>
@@ -769,7 +872,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
   const selectedCity = cityOfCell(c);
   if(selectedCity){
     const assigned = cityAssignedPopulation(selectedCity, state.board);
-    html += `<div class="city-population-summary"><b><span class="city-name-text">${selectedCity.name}</span> <button class="city-rename-btn" data-city-id="${selectedCity.id}" title="幫城市改名" style="padding:0 5px;font-size:11px;border-radius:6px">✏️</button> 人口管理</b><span>總人口 ${selectedCity.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(selectedCity, state.board)}</span></div>`;
+    html += `<div class="city-population-summary"><b><span class="city-name-text">${selectedCity.name}</span> <button class="city-rename-btn" data-city-id="${selectedCity.id}" title="幫城市改名" style="padding:0 5px;font-size:11px;border-radius:6px">✏️</button> 人口管理</b><span>總人口 ${selectedCity.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(selectedCity, state.board)}</span></div>${powerSummaryHtml(selectedCity)}`;
   }
 
   if(c.construction){
@@ -838,6 +941,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
       <!-- 🔽 拆分顯示：每回合產出、常駐效果、最終分數 -->
       <div style="margin:6px 0; padding:6px; background:#101820; border-radius:6px; font-size:11px; line-height:1.6;">
         ${resourceStats ? `<div>每回合產出：<b>${resourceStats}</b></div>` : ''}
+        ${d.power && powerActive() ? `<div style="color:${d.power.supply || c.powered ? '#f4d35e' : c.powered === false ? '#ff8f88' : 'var(--muted)'}">${d.power.supply ? `⚡ 為本城供電 ${d.power.supply * Math.max(1, lvl)}` : c.powered ? '⚡ 已通電，額外產出已計入上方數值' : c.powered === false ? `🔌 未通電：本城電力不足（需要 ${d.power.demand}）` : `🔌 沒有工作人口，目前不用電（通電需要 ${d.power.demand}）`}</div>` : d.power ? `<div style="color:var(--muted)">${d.power.supply ? '⚡ 發電建築' : '🔌 用電建築'}：解鎖「電氣化」後啟用</div>` : ''}
         ${capacityStats ? `<div>常駐效果：<b>${capacityStats}</b></div>` : ''}
 		<div>建築維護費：<b style="color:var(--red);">-${upkeepCost} ◈ / 回合</b></div>
         <div>目前最終分數：<b>${scoreStats || '—'}</b></div>
@@ -954,7 +1058,7 @@ function getCardUnlockInfo(cardId) {
       }
       let detail = '';
       const mode = effect.mode || 'addPool';
-      if (mode === 'upgradeOnly') detail = ' <span style="color:var(--purple);">(僅限升級)</span>';
+      if (mode === 'upgradeOnly') detail = ' <span style="color:var(--purple);">(僅限改造，改造後加入卡池)</span>';
       else if (mode === 'replacePool') {
         const relCard = CARDS[effect.replaces];
         const relName = relCard ? relCard.name : effect.replaces;

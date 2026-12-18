@@ -5,8 +5,9 @@
 //  tools/check.mjs 使用。想調整估值方式，只改下面的 BALANCE 即可。
 //
 //  【改造規則】
-//    改造目標「Lv.1」的基礎數值  >=  來源建築「Lv.3」的基礎數值 × renovationRatio（預設 1.2）
-//    （Lv.3 = 三座同類建築的產出，所以目標 Lv.1 要是來源 Lv.1 的 3.6 倍以上。）
+//    改造目標「Lv.1」的基礎數值  >=  來源建築「Lv.1」的基礎數值 × renovationRatio（預設 1.5）
+//    （改造出來的建築會加入卡池，之後可以再用卡牌升級，所以比的是同等級；
+//      升級鏈很長，若比來源 Lv.3 會變成每一段都要 3.6 倍，後段數值會爆炸。）
 //
 //  【基礎數值 = 每回合，已扣維護費】
 //    固定產出（points）        amount × 該產出的權重（BALANCE.weights）
@@ -20,7 +21,7 @@
 import { CARDS, OUTPUTS } from './config.js';
 
 export const BALANCE = {
-  renovationRatio: 1.2,
+  renovationRatio: 1.5,
   // 各種產出一點值多少「金幣當量」
   weights: { gold: 1, food: 1, production: 1, techPoints: 1.5, culturePoints: 1.5, faithPoints: 1, population: 0.5, maxFood: 0.1, buildingScore: 0.3 },
   // 條件效果「典型」能湊到幾個
@@ -92,7 +93,7 @@ export function renovationEdges(cards = CARDS) {
     const targets = (Array.isArray(ups) ? ups : ups ? [ups] : []).filter(Boolean);
     for (const to of targets) {
       if (!cards[to]) continue;
-      const v3 = estimateValue(from, 3, cards).base;
+      const v3 = estimateValue(from, 1, cards).base;   // 欄位名稱沿用 v3，實際是來源 Lv.1
       const v1 = estimateValue(to, 1, cards).base;
       const need = v3 * BALANCE.renovationRatio;
       rows.push({ from, to, v3, v1, need, ratio: v3 > 0 ? v1 / v3 : Infinity, ok: v3 > 0 && v1 >= need - 1e-9 });
@@ -107,8 +108,8 @@ export function validateBalance(cards = CARDS) {
   const f = n => (Math.round(n * 10) / 10).toString();
   for (const r of renovationEdges(cards)) {
     const A = cards[r.from].name, B = cards[r.to].name;
-    if (r.v3 <= 0) problems.push(`[改造 ${A} → ${B}] 來源 Lv.3 的基礎數值是 ${f(r.v3)}（≤ 0），無法套用 ${BALANCE.renovationRatio} 倍規則；請先給 ${A} 正的固定產出（現在幾乎全靠條件效果或維護費太高）。`);
-    else if (!r.ok) problems.push(`[改造 ${A} → ${B}] ${B} Lv.1 基礎數值 ${f(r.v1)}，需要 ≥ ${f(r.need)}（${A} Lv.3 的 ${f(r.v3)} × ${BALANCE.renovationRatio}）。`);
+    if (r.v3 <= 0) problems.push(`[改造 ${A} → ${B}] 來源 Lv.1 的基礎數值是 ${f(r.v3)}（≤ 0），無法套用 ${BALANCE.renovationRatio} 倍規則；請先給 ${A} 正的固定產出（現在幾乎全靠條件效果或維護費太高）。`);
+    else if (!r.ok) problems.push(`[改造 ${A} → ${B}] ${B} Lv.1 基礎數值 ${f(r.v1)}，需要 ≥ ${f(r.need)}（${A} Lv.1 的 ${f(r.v3)} × ${BALANCE.renovationRatio}）。`);
   }
   return problems;
 }

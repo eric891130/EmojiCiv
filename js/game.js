@@ -7,9 +7,10 @@ import { religionBonuses } from './religion.js';
 import { computeCellStats, computeOnBuild, unlockedBuildingIds, activeTreeEffects } from './effects.js';
 import { checkVictories } from './victory.js';
 import { generateMap, generateMapAsync, randomSeed } from './mapgen.js';
-import { enqueueConstruction, reorderProductionProject } from './production.js';
+import { enqueueUpgrade, enqueueConstruction, reorderProductionProject } from './production.js';
 import { assignedWorkers, assignedPopulation, assignWorkers, maxAssignableWorkers, normalizeWorkerAssignments, seedLegacyWorkers } from './workers.js';
 import { UNIT_TYPES, enqueueUnitProduction, advanceUnitMovement, orderUnitMovement, canFoundCityWithSettler } from './units.js';
+import { civById } from './civs.js';
 
 export function rand(a){return a[Math.floor(Math.random()*a.length)]}
 export function shuffle(a){let b=[...a];for(let i=b.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]]}return b}
@@ -51,7 +52,8 @@ export function landDescription(cell){
 //   board               已生成好的棋盤（terrainMap 的結果）；這裡會把整張地圖劃給首都
 //   mapSeed             地圖種子
 //   unlockedTechs/Cultures  起始已解鎖的節點 id
-export function createGameState({ board, mapSeed, unlockedTechs, unlockedCultures }){
+export function createGameState({ board, mapSeed, unlockedTechs, unlockedCultures, civ = null }){
+  const civData = civById(civ);
   const startingBuildings = board.filter(cell => cell.building);
   const startCenter = board.find(cell => cell.building === TOWN_CENTER_ID);
   for (const cell of board) cell.cityId = null;
@@ -62,10 +64,12 @@ export function createGameState({ board, mapSeed, unlockedTechs, unlockedCulture
   const cities = [createCity(CAPITAL_ID)];
   seedLegacyWorkers(cities, board);
   return {
-    turn: 1, gold: 30, faith: 0,
+    turn: 1, gold: 30 + (civData?.modifiers?.startGold || 0), faith: 0,
+    civ: civData ? civ : null,   // 開局選擇的文明（見 civs.js）；null = 無文明
     cities,     // 目前只有首都一座城市
     units: startCenter ? [{ id: 'scout-start', type: 'scout', cityId: CAPITAL_ID, x: startCenter.x, y: startCenter.y, movesLeft: UNIT_TYPES.scout.movement, destination: null }] : [],   // 開局就有一名斥候
     selectedUnitId: null,
+    renovatedUnlocks: [],   // 改造出來後加入卡池的「僅限改造」建築
     activeCityId: CAPITAL_ID,
     bonusScore: zeroScores(), scores: zeroScores(),
     unlockedAchievements: [], achievementScore: 0,
@@ -112,6 +116,9 @@ export function availableCardPool(){
       }
     }
   });
+
+  // 「僅限改造」的建築：玩家第一次改造出來後，就加入卡池
+  for(const id of state.renovatedUnlocks || []) if(CARDS[id] && !pool.includes(id)) pool.push(id);
 
   // 最終過濾掉所有被取代的舊建築
   return pool.filter(id => !replacedSet.has(id));
@@ -175,7 +182,7 @@ export function isBuildingUnlocked(buildingId) {
 // 依稀有度權重從目前已解鎖的卡池 (availableCardPool) 中隨機抽出一張卡片
 export function drawFromDeck() {
   const pool = availableCardPool(); // 取得目前已解鎖且合法的卡片 ID 陣列
-  if (!pool || pool.length === 0) return newCard('house'); // 預防空卡池
+  if (!pool || pool.length === 0) return newCard('tent'); // 預防空卡池
 
   // 將卡池依稀有度分類
   const poolByRarity = { common: [], rare: [], epic: [], legendary: [] };
@@ -426,7 +433,8 @@ export function queueBuildingConstruction(buildingId, cell){
     message(isWonder ? `尚未解鎖 ${card?.name || '這座奇觀'}，請先完成對應科技或文化節點。` : '此建築尚未解鎖為可建造項目。', true); return false;
   }
   if(isWonder && wonderAlreadyStarted(buildingId)){ message(`${card.name} 已經開始建造或已完成；每局只能建造一座。`, true); return false; }
-  if(!cell || cell.building || cell.construction){ message('建設佇列只能指定未占用的空格。', true); return false; }
+  if(cell?.building && cell.building === buildingId && !cell.construction) return queueBuildingUpgrade(cell);
+  if(!cell || cell.building || cell.construction){ message(cell?.building ? '這格已經有建築；選擇同樣的建築才能用生產力升級。' : '建設佇列只能指定未占用的空格。', true); return false; }
   const city = cityOfCell(cell);
   if(!city){ message(isWonder ? '奇觀必須建在城鎮中心的建造範圍內。' : '建築必須指定在城鎮中心領地內。', true); return false; }
   if(!matchesLand(cell, card)){
@@ -440,6 +448,22 @@ export function queueBuildingConstruction(buildingId, cell){
   playSound('place');
   addLog(`將 ${card.name} 的${isWonder ? '奇觀工地' : '地基'}排入${city.name}建設佇列（需求 ${result.project.productionCost} ⚙️，預估 ${result.project.turnsTotal} 回合；不需金幣）。`);
   message(`${card.name} ${isWonder ? '工地' : '地基'}已排入${city.name}的建設佇列，之後每回合會自動投入生產力。`, false, true);
+  return true;
+}
+
+// 用生產力升級既有建築（在有建築的格子上選擇同樣的建築）
+export function queueBuildingUpgrade(cell){
+  const card = CARDS[cell?.building];
+  if(state.gameOver){ message('遊戲已結束，無法升級。', true); return false; }
+  const city = cityOfCell(cell);
+  if(!city){ message('建築升級必須位於城市領地內。', true); return false; }
+  const result = enqueueUpgrade(city, cell);
+  if(result.error){ message(result.error, true); return false; }
+  calculate();
+  state.inspectedCell = { x:cell.x, y:cell.y };
+  playSound('place');
+  addLog(`將 ${card.name} 升級至 Lv.${result.project.fromLevel + 1} 排入${city.name}生產佇列（需求 ${result.project.productionCost} ⚙️，不需金幣）。`);
+  message(`${card.name} 的升級已排入${city.name}的生產佇列，完成後升到 Lv.${result.project.fromLevel + 1}。`, false, true);
   return true;
 }
 
@@ -488,6 +512,20 @@ export function reorderCityProduction(city, sourceId, targetId, after = false){
 }
 
 function completeProductionProject(project, city, cell){
+  if(project.upgrade){
+    const card = CARDS[project.buildingId];
+    // 建築被拆掉、換掉或已經滿級：取消升級，生產力退回城市
+    if(!cell || cell.building !== project.buildingId || (cell.level || 1) >= 3 || cityOfCell(cell)?.id !== city.id){
+      city.production = (Number(city.production) || 0) + (Number(project.productionSpent) || 0);
+      addLog(`${city.name}的${card?.name || '建築'}升級已取消（建築已變更），投入的生產力退回。`);
+      return true;
+    }
+    cell.level = (cell.level || 1) + 1;
+    calculate();
+    playSound('upgrade');
+    addLog(`${city.name}用生產力把${card.name}升級至 Lv.${cell.level}（${project.x},${project.y}）。`);
+    return true;
+  }
   if(!cell || cell.construction?.projectId !== project.id || cell.building || cityOfCell(cell)?.id !== city.id) return false;
   const card = CARDS[project.buildingId];
   if(!card || card.isTownCenter || !matchesLand(cell, card)) return false;
@@ -867,9 +905,17 @@ export function upgradeInspectedBuilding(targetChoiceId = null) {
     addLog(`${targetCard.name} 改造完成：獲得 ${describeGains(gains)}。`);
   }
 
+  // 第一次改造出「僅限改造」的建築 → 從此加入抽牌卡池
+  let poolNote = '';
+  if(!availableCardPool().includes(targetCardId)){
+    state.renovatedUnlocks = [...(state.renovatedUnlocks || []), targetCardId];
+    poolNote = `（${targetCard.name}已加入卡池）`;
+    addLog(`${targetCard.emoji} ${targetCard.name} 第一次改造完成，從此可以從牌組抽到。`);
+  }
+
   playSound('upgrade');
   calculate();
-  message(`成功將 ${d.name} 升級改造為 ${targetCard.emoji} ${targetCard.name}！`, false, true);
+  message(`成功將 ${d.name} 升級改造為 ${targetCard.emoji} ${targetCard.name}！${poolNote}`, false, true);
   addLog(`將 ${d.name}（Lv.${level}，(${c.x},${c.y})）改造為 ${targetCard.name} Lv.1（-${upgradeCost} ◈）。`);
   return true;
 }

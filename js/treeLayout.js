@@ -39,9 +39,20 @@ export function layoutTree(tree, options = {}) {
   const toXY = (m, c, curve) => o.vertical ? { x: c, y: m, curve } : { x: m, y: c, curve };
 
   // ---- 1. 層級 ----
+  //   節點有 era（時代）時：同一個時代的節點排在連續的幾層，後面時代的節點一定排在前面時代之後，
+  //   這樣每個時代都是一個完整的區段（trees.js 會畫出時代分段）。
   const level = {};
-  const getLevel = id => level[id] ??= (tree[id].requires && tree[id].requires.length ? Math.max(...tree[id].requires.map(getLevel)) + 1 : 0);
-  for (const id in tree) getLevel(id);
+  const eraOf = id => Number.isInteger(tree[id].era) ? tree[id].era : 0;
+  const eraBase = {};   // 每個時代最少要從第幾層開始
+  const getLevel = id => level[id] ??= Math.max(eraBase[eraOf(id)] ?? 0, tree[id].requires && tree[id].requires.length ? Math.max(...tree[id].requires.map(getLevel)) + 1 : 0);
+  const eraList = [...new Set(Object.keys(tree).map(eraOf))].sort((a, b) => a - b);
+  let nextBase = 0;
+  for (const era of eraList) {
+    eraBase[era] = nextBase;
+    const ids = Object.keys(tree).filter(id => eraOf(id) === era);
+    ids.forEach(getLevel);
+    nextBase = Math.max(nextBase, ...ids.map(id => level[id] + 1));
+  }
   const maxLevel = Math.max(0, ...Object.values(level));
 
   // ---- 2. 建立節點與虛擬通道 ----
@@ -211,7 +222,16 @@ export function layoutTree(tree, options = {}) {
     return { from, to, points };
   });
 
+  // 時代分段（沿主軸）：{ era, start, end }，相鄰時代的分界線在兩層之間的空隙正中央
+  const total = colLeft(maxLevel) + mainSize + o.pad;
+  const eraBands = eraList.map(era => {
+    const ls = Object.keys(tree).filter(id => eraOf(id) === era).map(id => level[id]);
+    const lo = Math.min(...ls), hi = Math.max(...ls);
+    return { era, start: lo === 0 ? 0 : colLeft(lo) - gapMain / 2, end: hi === maxLevel ? total : colLeft(hi) + mainSize + gapMain / 2 };
+  });
+
   return {
+    eraBands,
     width: o.vertical ? bottom + shift + o.pad : colLeft(maxLevel) + mainSize + o.pad,
     height: o.vertical ? colLeft(maxLevel) + mainSize + o.pad : bottom + shift + o.pad,
     vertical: !!o.vertical,

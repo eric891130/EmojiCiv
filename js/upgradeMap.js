@@ -17,7 +17,7 @@ const isDevMode = () => !!document.getElementById('devPanel')?.isConnected;
 const TYPE_COLORS = {
   '糧食': '#7cdbab', '生產': '#e0a458', '金幣': '#f1c40f', '科技': '#5dade2',
   '信仰': '#bb8fce', '文化': '#ec7063', '特殊': '#aab7b8',
-  '居住': '#f5b7b1', '交通': '#85c1e9'
+  '居住': '#f5b7b1', '交通': '#85c1e9', '娛樂': '#f9a8d4'
 };
 const colorOf = id => TYPE_COLORS[CARDS[id]?.type] || '#8aa0ab';
 const $ = id => document.getElementById(id);

@@ -9,7 +9,10 @@ import { checkVictories } from './victory.js';
 import { generateMap, generateMapAsync, randomSeed } from './mapgen.js';
 import { enqueueUpgrade, enqueueConstruction, reorderProductionProject } from './production.js';
 import { assignedWorkers, assignedPopulation, assignWorkers, maxAssignableWorkers, normalizeWorkerAssignments, seedLegacyWorkers } from './workers.js';
-import { UNIT_TYPES, enqueueUnitProduction, advanceUnitMovement, orderUnitMovement, canFoundCityWithSettler } from './units.js';
+import { UNIT_TYPES, enqueueUnitProduction, advanceUnitMovement, resetUnitMoves, orderUnitMovement, canFoundCityWithSettler, unitProductionCost, isUnitUnlocked, unitUnlockText, hasStrategicResource } from './units.js';
+import { initSpawnedUnit, militaryUpkeep } from './military.js';
+import { accrueGreatPeople } from './greatpeople.js';
+import { applyOccupation, computeStability, processEnemyTurn, attackPlan, resolvePlayerAttack, hasEnemy, ensureEnemies } from './combat.js';
 import { civById } from './civs.js';
 
 export function rand(a){return a[Math.floor(Math.random()*a.length)]}
@@ -70,6 +73,9 @@ export function createGameState({ board, mapSeed, unlockedTechs, unlockedCulture
     units: startCenter ? [{ id: 'scout-start', type: 'scout', cityId: CAPITAL_ID, x: startCenter.x, y: startCenter.y, movesLeft: UNIT_TYPES.scout.movement, destination: null }] : [],   // 開局就有一名斥候
     selectedUnitId: null,
     renovatedUnlocks: [],   // 改造出來後加入卡池的「僅限改造」建築
+    enemies: { camps: [], units: [], invasion: null, lastEra: 0, nextId: 1 },   // 叛亂與外敵（見 combat.js）
+    destroyedWonders: [],   // 被摧毀、不能重建的奇觀
+    greatPeople: { points: {}, recruited: {}, roster: [], used: [], nextId: 1 },   // 偉人（見 greatpeople.js）
     activeCityId: CAPITAL_ID,
     bonusScore: zeroScores(), scores: zeroScores(),
     unlockedAchievements: [], achievementScore: 0,
@@ -135,6 +141,7 @@ export function isWonderUnlocked(wonderId){
 }
 
 export function wonderAlreadyStarted(wonderId){
+  if((state.destroyedWonders || []).includes(wonderId)) return true;   // 被摧毀的奇觀不能重建
   return state.board.some(cell => cell.building === wonderId || cell.construction?.wonderId === wonderId || cell.construction?.buildingId === wonderId);
 }
 
@@ -256,6 +263,7 @@ export { getRandomMissions } from './missions.js';
 export function calculate(){
   normalizeWorkerAssignments(state.cities, state.board);
   computeCellStats(state.board);
+  applyOccupation(state.board);   // 被敵人佔領的建築停產
 
   const rows = new Map();     // 城市 id → 該城市的累計
   for(const city of state.cities) rows.set(city.id, {
@@ -297,6 +305,7 @@ export function calculate(){
   // 將總維護費從每回合金幣產出中扣除;每一點實際人口（所有城市加總）提供 1 點金幣收入
   if(empire.gold !== undefined){
     empire.gold -= Math.floor(totalUpkeep * (1 - Math.min(0.9, religion.upkeepDiscount)));
+    empire.gold -= militaryUpkeep();   // 軍事單位維護費
     empire.gold += state.cities.reduce((total, city) => total + (city.currentPopulation || 0), 0);
   }
   // 政策卡的 empireYield：每回合直接增減全國資源
@@ -347,6 +356,7 @@ export function calculate(){
   empire.faithPoints = (empire.faithPoints || 0) + religion.faithPoints;
   state.perTurn = empire;
   state.scores = scores;
+  computeStability();   // 城市穩定度（叛亂）
 }
 
 // ===== 計分（集中管理）=====
@@ -412,6 +422,7 @@ export function canPlace(card,cell){
   const d=CARDS[card.type];
   if(!d) return false;
   if(cell.construction || d?.rarity === 'wonder') return false;
+  if(hasEnemy(cell)) return false;   // 敵人站著的格子不能建造
   if(d.isTownCenter && cell.building) return false;
   if(cell.building){
     if(cell.building !== card.type) return false;
@@ -432,7 +443,9 @@ export function queueBuildingConstruction(buildingId, cell){
   if(!card || card.isTownCenter || (isWonder ? !isWonderUnlocked(buildingId) : !availableCardPool().includes(buildingId))){
     message(isWonder ? `尚未解鎖 ${card?.name || '這座奇觀'}，請先完成對應科技或文化節點。` : '此建築尚未解鎖為可建造項目。', true); return false;
   }
+  if(isWonder && (state.destroyedWonders || []).includes(buildingId)){ message(`${card.name} 已經被摧毀，無法重建。`, true); return false; }
   if(isWonder && wonderAlreadyStarted(buildingId)){ message(`${card.name} 已經開始建造或已完成；每局只能建造一座。`, true); return false; }
+  if(cell && hasEnemy(cell)){ message('敵人佔據著這一格，先把他們趕走才能施工。', true); return false; }
   if(cell?.building && cell.building === buildingId && !cell.construction) return queueBuildingUpgrade(cell);
   if(!cell || cell.building || cell.construction){ message(cell?.building ? '這格已經有建築；選擇同樣的建築才能用生產力升級。' : '建設佇列只能指定未占用的空格。', true); return false; }
   const city = cityOfCell(cell);
@@ -467,6 +480,38 @@ export function queueBuildingUpgrade(cell){
   return true;
 }
 
+// ===== 用金幣購買單位 =====
+// 價格 = 生產成本 × 5 金幣（1 生產力 ≈ 4 金幣，再加 25% 的急件費）。買到的單位立刻出現在城鎮中心，但這回合不能移動。
+export const UNIT_GOLD_PER_PRODUCTION = 5;
+export const unitGoldCost = unitType => unitProductionCost(unitType) * UNIT_GOLD_PER_PRODUCTION;
+export function buyUnitCheck(unitType, city = activeCity()){
+  const type = UNIT_TYPES[unitType];
+  if(state.gameOver) return '遊戲已結束。';
+  if(!type || !city) return '無法購買這種單位。';
+  if(!isUnitUnlocked(unitType)) return `尚未解鎖${type.name}（需要${unitUnlockText(unitType)}）。`;
+  if(type.minCities && (state.cities || []).length < type.minCities) return `需要至少 ${type.minCities} 座城市才能購買${type.name}。`;
+  if(type.resource && !hasStrategicResource(type.resource)) return `${type.name}需要城市領地內有對應的戰略資源。`;
+  const center = state.board.find(cell => cell.building === 'town_center' && cell.cityId === city.id);
+  if(!center) return '找不到這座城市的城鎮中心。';
+  if(hasEnemy(center)) return '城鎮中心被敵人佔領，無法購買單位。';
+  if(state.gold < unitGoldCost(unitType)) return `金幣不足（需要 ${unitGoldCost(unitType)} ◈）。`;
+  return '';
+}
+export function buyCityUnit(unitType, city = activeCity()){
+  const error = buyUnitCheck(unitType, city);
+  if(error){ message(error, true); return false; }
+  const type = UNIT_TYPES[unitType], cost = unitGoldCost(unitType);
+  const center = state.board.find(cell => cell.building === 'town_center' && cell.cityId === city.id);
+  city.nextUnitId = Number.isInteger(city.nextUnitId) && city.nextUnitId > 0 ? city.nextUnitId : 1;
+  state.gold -= cost;
+  state.units.push(initSpawnedUnit({ id:`${city.id}-unit-${city.nextUnitId++}`, type:unitType, cityId:city.id, x:center.x, y:center.y, movesLeft:0, destination:null }, city));
+  calculate();
+  playSound('coin');
+  addLog(`花費 ${cost} 金幣在${city.name}購買了${type.name}。`);
+  message(`💰 已購買${type.name}（${cost} ◈），部署在${city.name}的城鎮中心，下回合起可以移動。`, false, true);
+  return true;
+}
+
 export function queueCityUnit(unitType = 'settler', city = activeCity()){
   if(state.gameOver){ message('遊戲已結束，無法生產單位。', true); return false; }
   if(!city || !state.cities?.some(item => item.id === city.id) || !UNIT_TYPES[unitType]) return false;
@@ -479,6 +524,23 @@ export function queueCityUnit(unitType = 'settler', city = activeCity()){
 
 export function moveSelectedUnitTo(unitId, destination){
   if(state.gameOver) return { error:'遊戲已結束，單位無法移動。' };
+  // 目的地有敵人 → 攻擊（需要時先走到攻擊位置）
+  if(destination && hasEnemy(destination)){
+    const unit = state.units?.find(item => item.id === unitId);
+    const plan = attackPlan(unit, destination);
+    if(!plan.ok) return { error: plan.reason };
+    if(plan.standAt){
+      const moved = orderUnitMovement(unitId, plan.standAt, state.board);
+      if(moved.error) return moved;
+      if(!(unit.x === plan.standAt.x && unit.y === plan.standAt.y) || (Number(unit.movesLeft) || 0) <= 0) return { error:'沒辦法走到攻擊位置。' };
+    }
+    const result = resolvePlayerAttack(unit, destination);
+    for(const text of result.events) addLog(text);
+    calculate();
+    message(result.events.join(' '), false, true);
+    playSound('demolish');
+    return { unit, events: result.events, attacked: true };
+  }
   const result = orderUnitMovement(unitId, destination, state.board);
   if(result.error) return result;
   const unit = result.unit;
@@ -582,7 +644,7 @@ function advanceCityProductionQueues(cities){
       } else {
         city.unitQueue.splice(city.unitQueue.indexOf(project), 1); city.productionOrder.shift();
         const type = UNIT_TYPES[project.unitType];
-        state.units.push({ id:project.id, type:project.unitType, cityId:city.id, x:center.x, y:center.y, movesLeft:type.movement, destination:null });
+        state.units.push(initSpawnedUnit({ id:project.id, type:project.unitType, cityId:city.id, x:center.x, y:center.y, movesLeft:type.movement, destination:null }, city));
         addLog(`訓練完成：${type.name}，已部署至 (${center.x}, ${center.y})。`);
       }
     }
@@ -992,6 +1054,12 @@ export function endTurn(){
     state.tradePrices.stockHistory.push(state.tradePrices.stockPrice);
     state.tradePrices.stockHistory = state.tradePrices.stockHistory.slice(-30);
   }
+  // 有移動指令的單位：用這回合剩下的移動力繼續前進（在回合結束時走，不在下回合開始時自動走）
+  for(const result of advanceUnitMovement(state.units, state.board)){
+    for(const text of result.events || []) addLog(text);
+    if(!result.moved) continue;
+    addLog(`${UNIT_TYPES[result.unit.type]?.name || '單位'}依移動指令前往 (${result.unit.x}, ${result.unit.y})。`);
+  }
   const populationAtSettlementStart = sumCities('currentPopulation');   // 金幣收入用「所有城市」結算前後的人口差調整
 
   // 糧食、人口：每座城市各自結算（糧食不互通）
@@ -1014,11 +1082,11 @@ export function endTurn(){
   for(const title of expireMissions()) addLog(`挑戰任務「${title}」已逾時，換成新任務（沒有任何懲罰）。`);
   advanceWonderConstructions();
   advanceCityProductionQueues(state.cities);
-  for(const result of advanceUnitMovement(state.units, state.board)){
-    for(const text of result.events || []) addLog(text);
-    if(!result.moved) continue;
-    addLog(`${UNIT_TYPES[result.unit.type]?.name || '單位'}依移動指令前往 (${result.unit.x}, ${result.unit.y})。`);
-  }
+  resetUnitMoves(state.units);   // 新回合：移動力補滿，但不自動移動
+  // 叛亂與外敵：蠻族、叛軍、入侵者行動，佔領建築
+  state.lastEnemyEvents = processEnemyTurn();
+  state.lastEnemyEvents.push(...accrueGreatPeople());   // 偉人點數
+  for(const text of state.lastEnemyEvents) addLog(text);
   calculate();
 
   if(!checkVictories()){

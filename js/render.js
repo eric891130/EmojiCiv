@@ -1,7 +1,7 @@
 import { state, playSound } from './state.js';
 import { cityOfCell, activeCity, townCenterRadius } from './cities.js';
 import { SIZE, CARDS, LANDFORM_NAMES, BIOME_NAMES, SHOP_ITEMS, OUTPUTS, RARITY_CONFIG, TECH_TREE, CULTURE_TREE, cardPool} from './config.js';
-import { canPlace, canAffordAnywhere, isBuildingUnlocked, isWonderUnlocked, availableCardPool, availableWonders, wonderAlreadyStarted } from './game.js';
+import { unitGoldCost, buyUnitCheck, canPlace, canAffordAnywhere, isBuildingUnlocked, isWonderUnlocked, availableCardPool, availableWonders, wonderAlreadyStarted } from './game.js';
 import { countBuilding, uniqueBuildingTypes, hasRiver } from './board.js';
 import { missionProgress, missionTurnsLeft, rewardText } from './missions.js';
 import { describeCard, computeOnBuild, activeTreeEffects } from './effects.js';
@@ -13,7 +13,11 @@ import { transportNetwork } from './roads.js';
 import { detectBuildFx, playCellFx, slideUnits } from './anim.js';
 import { powerActive, cityPower } from './power.js';
 import { visibleResource, resourceMatches, describeResource } from './resources.js';
-import { UNIT_TYPES, MERCHANT_MODES, merchantMode, isUnitUnlocked, unitUnlockText, canFoundCityWithSettler, getUnitNextStep, getUnitPath, reachableCells, merchantTargets, previewMerchantMission, unitRouteInfo } from './units.js';
+import { greatPeopleReady } from './greatpeople.js';
+import { ensureEnemies, attackableKeys, enemyName, SIDE_NAMES, stabilityLabel, invasionCountdown, WONDER_OCCUPY_TURNS } from './combat.js';
+import { unitHp, unitMaxHp, upgradeInfo, resourceLabel, CLASS_NAMES, BARRACKS_HP_BONUS } from './military.js';
+import { DISTRICTS, DISTRICT_IDS, districtAt, districtsOfCity, districtBonusText, districtNeedText } from './districts.js';
+import { UNIT_TYPES, hasStrategicResource, MERCHANT_MODES, merchantMode, isUnitUnlocked, unitUnlockText, canFoundCityWithSettler, getUnitNextStep, getUnitPath, reachableCells, merchantTargets, previewMerchantMission, unitRouteInfo } from './units.js';
 import { ZOOM_LEVELS, availableLevels, isLevelUnlocked, setFocusProvider, setZoomUnlockCheck, syncViewToBoard, getViewport, setViewChangeHandler, setLevel, zoomBy, panBy, panByCells, stepCells, centerOn, drawMap, cellFromPointer } from './mapview.js';
 
 const $ = id => document.getElementById(id);
@@ -146,6 +150,14 @@ function renderBoardInner(onCellClick, onCellPointer, onCellLeave, displayMode =
   // 選取單位時，把這回合走得到的格子變亮
   const reachUnit = (state.units || []).find(u => u.id === state.selectedUnitId);
   const reach = reachUnit ? reachableCells(reachUnit, state.board) : null;
+  const attackable = reachUnit ? attackableKeys(reachUnit) : null;   // 選取的軍事單位這回合打得到的敵人
+  const enemies = ensureEnemies();
+  const enemiesByPosition = new Map();
+  for(const foe of [...enemies.camps.map(c => ({ ...c, camp: true })), ...enemies.units]){
+    const k = `${foe.x},${foe.y}`;
+    if(!enemiesByPosition.has(k)) enemiesByPosition.set(k, []);
+    enemiesByPosition.get(k).push(foe);
+  }
   const windowCells = [];
   for(let y = vp.y0; y < vp.y0 + vp.w; y++) for(let x = vp.x0; x < vp.x0 + vp.w; x++) windowCells.push(state.board[y * SIZE + x]);
   windowCells.forEach(c=>{
@@ -181,6 +193,7 @@ function renderBoardInner(onCellClick, onCellPointer, onCellLeave, displayMode =
     }
     if(fog === 1) b.classList.add('fog-seen');
     if(reach && reach.has(`${c.x},${c.y}`)) b.classList.add('unit-reach');
+    if(attackable && attackable.has(`${c.x},${c.y}`)) b.classList.add('attack-target');
     
     let terrainIcon={plain:'·',hill:'⌁',water:'≈',mountain:'▲'}[c.landform] || '·';
     let biomeIcon={grassland:'🌱',forest:'🌲',desert:'🏜️',snow:'❄️',water:'🌊',wetland:'🌿'}[c.biome] || '';
@@ -225,12 +238,30 @@ function renderBoardInner(onCellClick, onCellPointer, onCellLeave, displayMode =
 		data-unit-id="${unit.id}"
 		style="--unit-color:${type.color}"
 		title="${type.name} · 移動力 ${unit.movesLeft}/${type.movement}${orderTitle}"
-		aria-label="${type.name}">${asEmoji ? type.emoji : ''}</span>`;
+		aria-label="${type.name}">${asEmoji ? type.emoji : ''}${hpBar(unit)}</span>`;
 	}).join('');
+    // 敵人：營地在已探索的格子看得到，敵方單位只在目前看得到的格子顯示
+    const foesHere = (enemiesByPosition.get(`${c.x},${c.y}`) || []).filter(foe => foe.camp ? fog >= 1 : fog === 2);
+    const enemyMarkers = foesHere.map(foe => foe.camp
+      ? `<span class="enemy-marker enemy-camp" title="蠻族營地 · 生命 ${unitHp(foe)}/${unitMaxHp(foe)}">☠️${hpBar(foe)}</span>`
+      : `<span class="enemy-marker enemy-${foe.side}" title="${enemyName(foe)} · 生命 ${unitHp(foe)}/${unitMaxHp(foe)}">${UNIT_TYPES[foe.type]?.emoji || '☠️'}${hpBar(foe)}</span>`).join('');
+    if(foesHere.some(foe => !foe.camp) && c.building && c.cityId !== null && c.cityId !== undefined) b.classList.add('enemy-occupied');
     
-	const unitMarkup = unitMarkers ? `<span class="unit-markers">${unitMarkers}</span>` : '';
+	const unitMarkup = (unitMarkers ? `<span class="unit-markers">${unitMarkers}</span>` : '') + (enemyMarkers ? `<span class="enemy-markers">${enemyMarkers}</span>` : '');
     if(unitMarkers && unitDisplayMode === 'emoji') b.classList.add('has-unit-emoji');
-    b.innerHTML=`${riverMarkup}${boundaryMarkup}${terrainMarkup}<span class="biome" title="${BIOME_NAMES[c.biome]}">${biomeIcon}</span>${c.building?`${buildingIcons}<span class="bname"${isTownCenter ? ` style="color:${cityColor}"` : ''}>${buildingName}</span>${tileIndicator}`:siteMarkup}${unitMarkup}`;
+    // 建築區：同一區的建築外圍畫一圈虛線（只畫和區外相鄰的邊）
+    const district = districtAt(c);
+    let districtMarkup = '';
+    if(district){
+      const dd = DISTRICTS[district.type];
+      b.classList.add('in-district');
+      b.style.setProperty('--district-color', dd.color);
+      b.title = `${b.title || ''}｜${dd.emoji} ${dd.name}`;
+      districtMarkup = [['n', 0, -1], ['e', 1, 0], ['s', 0, 1], ['w', -1, 0]]
+        .filter(([, dx, dy]) => districtAt(cellAtXY(c.x + dx, c.y + dy)) !== district)
+        .map(([side]) => `<span class="district-edge district-edge-${side}" aria-hidden="true"></span>`).join('');
+    }
+    b.innerHTML=`${riverMarkup}${boundaryMarkup}${districtMarkup}${terrainMarkup}<span class="biome" title="${BIOME_NAMES[c.biome]}">${biomeIcon}</span>${c.building?`${buildingIcons}<span class="bname"${isTownCenter ? ` style="color:${cityColor}"` : ''}>${buildingName}</span>${tileIndicator}`:siteMarkup}${unitMarkup}`;
 	
     b.addEventListener('click',event=>{ if(onCellClick) onCellClick(c, event); });
     b.addEventListener('contextmenu',event=>{ if(onCellContextMenu) onCellContextMenu(c, event); else event.preventDefault(); });
@@ -286,6 +317,10 @@ function renderCanvasBoard(boardEl, vp, args){
     valid: selCard ? (c => canPlace(selCard, c)) : null,
     fogOf: fogLevel,
     roads: transportNetwork(state.board).roads,
+    enemies: (() => { const e = ensureEnemies(); return [...e.camps.map(c => ({ ...c, camp: true })), ...e.units].filter(foe => { const fc = state.board[foe.y * SIZE + foe.x]; return foe.camp ? fogLevel(fc) >= 1 : fogLevel(fc) === 2; }); })(),
+    districtOf: c => { const d = districtAt(c); return d ? { key: d, color: DISTRICTS[d.type].color } : null; },
+    enemyEmoji: foe => foe.camp ? '☠️' : (UNIT_TYPES[foe.type]?.emoji || '☠️'),
+    attackable: (() => { const u = (state.units || []).find(u => u.id === state.selectedUnitId); return u ? attackableKeys(u) : null; })(),
     reach: (() => { const u = (state.units || []).find(u => u.id === state.selectedUnitId); return u ? reachableCells(u, state.board) : null; })(),
     unitEmoji: unitDisplayMode === 'emoji' ? (u => UNIT_TYPES[u.type]?.emoji || '●') : null
   };
@@ -606,6 +641,7 @@ export function renderMissions(onClaimClick) {
 }
 
 export function updateAllTabNotifications() {
+  document.querySelector('.tab-btn[data-tab="greatpeople"]')?.classList.toggle('has-reward', greatPeopleReady());
   // 1. 任務系統紅點
   let hasMissionReward = state.activeMissions.some(m => missionProgress(m).progress >= m.target);
   
@@ -689,7 +725,9 @@ export function renderProductionPanel(onQueue, onReorder, onQueueUnit, cityOverr
   const unitOptions = unitIds.map(id => {
     const unit = UNIT_TYPES[id];
     const locked = unit.minCities && (state.cities || []).length < unit.minCities;
-    return `<option value="unit:${id}">${unit.emoji} ${unit.name} · ${unit.productionCost} ⚙️ / ${unit.productionCost} 回合${locked ? `（需要 ${unit.minCities} 座城市）` : ''}</option>`;
+    const noResource = unit.resource && !hasStrategicResource(unit.resource);
+    const stats = unit.military ? ` · ⚔️${unit.military.atk} 🛡️${unit.military.def}` : '';
+    return `<option value="unit:${id}">${unit.emoji} ${unit.name}${stats} · ${unit.productionCost} ⚙️ / ${unit.productionCost} 回合${locked ? `（需要 ${unit.minCities} 座城市）` : ''}${noResource ? `（缺少${resourceLabel(unit.resource)}）` : ''}</option>`;
   }).join('');
 
   const options = `
@@ -724,7 +762,7 @@ export function renderProductionPanel(onQueue, onReorder, onQueueUnit, cityOverr
     <div class="production-builder"><label for="productionBuildingSelect">選擇生產項目</label><select id="productionBuildingSelect" ${selectableIds.length ? '' : 'disabled'}>${options.trim() ? options : '<option value="">沒有可用項目</option>'}</select>
     <small class="production-item-desc" id="productionItemDesc"></small>
     <small>${targetUpgradable ? `指定位置：(${target.x}, ${target.y}) 的 ${CARDS[target.building].emoji} ${CARDS[target.building].name} Lv.${target.level || 1}。選擇同樣的建築即可用生產力升級到 Lv.${(target.level || 1) + 1}（${constructionUpgradeCost(target.building, target.level || 1)} ⚙️）。` : targetReady ? `指定位置：(${target.x}, ${target.y}) · ${city.name}` : '請先選擇本城市領地內的空格作為施工位置；選擇已有建築的格子，再選同樣的建築，可以用生產力升級。'}</small>
-    <button id="queueBuildingBtn" class="primary" ${state.gameOver || !selectableIds.length ? 'disabled' : ''}>加入生產佇列</button><small>建築、奇觀與單位共用佇列，只消耗生產力（不需金幣），可拖曳項目調整順序。</small></div>
+    <button id="queueBuildingBtn" class="primary" ${state.gameOver || !selectableIds.length ? 'disabled' : ''}>加入生產佇列</button><button id="buyUnitBtn" hidden></button><small>建築、奇觀與單位共用佇列，只消耗生產力（不需金幣），可拖曳項目調整順序。單位也可以直接用金幣購買。</small></div>
     <div class="production-queue">${queueMarkup}</div>`;
   const buildingSelect = el.querySelector('#productionBuildingSelect');
   if(selectableIds.includes(previousSelection)) buildingSelect.value = previousSelection;
@@ -734,8 +772,24 @@ export function renderProductionPanel(onQueue, onReorder, onQueueUnit, cityOverr
     const desc = el.querySelector('#productionItemDesc');
     if(desc) desc.innerHTML = card ? describeCard(card) : '';
   };
-  showItemDesc();
-  buildingSelect.addEventListener('change', () => { lastProductionBuildingId = buildingSelect.value || null; showItemDesc(); });
+  // 選到單位時顯示「用金幣購買」按鈕
+  const buyBtn = el.querySelector('#buyUnitBtn');
+  const showBuy = () => {
+    const id = buildingSelect.value || '';
+    if(!buyBtn) return;
+    if(!id.startsWith('unit:')){ buyBtn.hidden = true; return; }
+    const unitType = id.slice(5), error = buyUnitCheck(unitType, city);
+    buyBtn.hidden = false;
+    buyBtn.disabled = !!error;
+    buyBtn.title = error || '立刻出現在城鎮中心，下回合起可以移動';
+    buyBtn.textContent = `💰 用金幣購買（${unitGoldCost(unitType)} ◈）`;
+  };
+  showItemDesc(); showBuy();
+  buildingSelect.addEventListener('change', () => { lastProductionBuildingId = buildingSelect.value || null; showItemDesc(); showBuy(); });
+  buyBtn?.addEventListener('click', () => {
+    const id = buildingSelect.value || '';
+    if(id.startsWith('unit:')) el.dispatchEvent(new CustomEvent('buyunit', { bubbles: true, detail: { unitType: id.slice(5), cityId: city.id } }));
+  });
   el.querySelector('#queueBuildingBtn')?.addEventListener('click', () => {
   const selectedId = buildingSelect.value;
 
@@ -798,7 +852,7 @@ function merchantPanel(unit, type){
   if(unit.mission){
     const info = unitRouteInfo(unit);
     return `<div class="merchant-mission" style="display:grid;gap:6px;width:100%;margin-top:6px"><b>📋 任務中：${MERCHANT_MODES[unit.mission.mode]} → ${cityName(unit.mission.targetCityId)}</b>
-      <small>${info ? `剩餘 ${info.cells} 格，預計 ${info.turns} 回合抵達。` : '路線暫時中斷，下回合會再嘗試。'}${cargoText}</small>
+      <small>${info ? `剩餘 ${info.cells} 格，預計 ${info.turns} 回合抵達；按下結束回合時才會繼續前進，在那之前都能改路線。` : '路線暫時中斷，結束回合時會再嘗試。'}${cargoText}</small>
       <button type="button" class="subtle" data-merchant-cancel>取消任務（停在原地）</button></div>`;
   }
   const buttons = Object.entries(MERCHANT_MODES).map(([id, label]) =>
@@ -817,6 +871,80 @@ function merchantPanel(unit, type){
     <button type="button" class="primary" data-merchant-go ${canGo ? '' : 'disabled'}>🧳 出發</button></div>`;
 }
 
+// 生命條（受傷時才顯示）
+function hpBar(u){
+  if(!u || !(UNIT_TYPES[u.type]?.military || u.camp)) return '';
+  const hp = unitHp(u), max = unitMaxHp(u);
+  if(hp >= max) return '';
+  const pct = Math.max(0, Math.round(hp / max * 100));
+  return `<i class="hp-bar" style="--hp:${pct}%;--hp-color:${pct > 60 ? '#4ade80' : pct > 30 ? '#facc15' : '#ef4444'}"></i>`;
+}
+// 城市穩定度（叛亂）與入侵倒數
+function stabilitySummaryHtml(city){
+  if(!city || !Number.isFinite(city.stability)) return '';
+  const s = city.stability;
+  const color = s >= 5 ? 'var(--green, #4ade80)' : s >= 0 ? 'var(--text)' : s >= -4 ? '#facc15' : 'var(--red, #ef4444)';
+  const parts = (city.stabilityParts || []).map(([name, v]) => `${name} ${v > 0 ? '+' : ''}${v}`).join('、');
+  const inv = invasionCountdown();
+  const invText = inv && inv.city?.id === city.id ? `<span style="color:var(--red, #ef4444)">⚠️ 入侵倒數 ${inv.turns} 回合（${inv.era?.name || ''}入侵者）</span>` : '';
+  return `<div class="city-stability"><b style="color:${color}">⚖️ 穩定度 ${s > 0 ? '+' : ''}${s}（${stabilityLabel(s)}）</b><small>${parts}</small>${s < 0 ? '<small style="color:#facc15">穩定度低於 0 時，城裡可能出現叛軍。可以蓋娛樂建築、派駐軍隊來安撫。</small>' : ''}${invText}</div>`;
+}
+// 城市的建築區列表＋所有建築區的條件說明
+function districtSummaryHtml(city, cell){
+  if(!city) return '';
+  const here = cell ? districtAt(cell) : null;
+  const mine = districtsOfCity(city.id);
+  const rows = mine.map(d => {
+    const dd = DISTRICTS[d.type];
+    return `<li${d === here ? ' class="current"' : ''}><b style="color:${dd.color}">${dd.emoji} ${dd.name}</b>（${d.cells.length} 座）<small>${districtBonusText(d.type)}</small></li>`;
+  }).join('');
+  return `<div class="city-districts"><b>🧩 建築區</b>${rows ? `<ul>${rows}</ul>` : '<small>尚未成立任何建築區。</small>'}<small>各建築區需要的組合請看右側「建築區」分頁。</small></div>`;
+}
+// 「建築區」分頁：所有建築區的條件與加成，以及目前已成立的數量
+export function renderDistrictsTab(){
+  const el = document.getElementById('districtsContainer');
+  if(!el) return;
+  const all = state.districts || [];
+  const count = id => all.filter(d => d.type === id).length;
+  const section = (tier, title) => `<h3 class="district-tier">${title}</h3><div class="district-grid">${DISTRICT_IDS.filter(id => DISTRICTS[id].tier === tier).map(id => {
+    const dd = DISTRICTS[id], n = count(id);
+    return `<div class="district-card${n ? ' active' : ''}" style="--district-color:${dd.color}">
+      <div class="district-card-head"><span class="district-emoji">${dd.emoji}</span><b>${dd.name}</b>${n ? `<span class="district-owned">已成立 ×${n}</span>` : ''}</div>
+      <div class="district-need">🧱 ${districtNeedText(id)}</div>
+      <div class="district-bonus">✨ ${districtBonusText(id)}</div>
+    </div>`;
+  }).join('')}</div>`;
+  el.innerHTML = section('advanced', '高級區（指定建築）') + section('basic', '基本區（只看分類）');
+  const countEl = document.getElementById('districtCount');
+  if(countEl) countEl.textContent = `已成立 ${all.length} 區`;
+}
+// 格子上的敵人資訊
+function enemyInfoHtml(c){
+  const e = ensureEnemies();
+  const fog = fogLevel(c);
+  const camp = fog >= 1 ? e.camps.find(o => o.x === c.x && o.y === c.y) : null;
+  const foes = fog === 2 ? e.units.filter(o => o.x === c.x && o.y === c.y) : [];
+  const rows = [];
+  if(camp) rows.push(`☠️ <b>蠻族營地</b> · 生命 ${unitHp(camp)}/${unitMaxHp(camp)} · 會定期派出掠奪者；攻下可獲得金幣。`);
+  for(const foe of foes){
+    const m = UNIT_TYPES[foe.type]?.military || {};
+    rows.push(`${UNIT_TYPES[foe.type]?.emoji || ''} <b>${enemyName(foe)}</b> · ⚔️ ${m.atk} 🛡️ ${m.def}${m.range ? ` 🎯 ${m.range}` : ''} · 生命 ${unitHp(foe)}/${unitMaxHp(foe)}`);
+  }
+  if(c.occupiedTurns && c.building) rows.push(CARDS[c.building]?.rarity === 'wonder'
+    ? `<span style="color:var(--red, #ef4444)">🔥 奇觀已被佔領 ${c.occupiedTurns} 回合，第 ${WONDER_OCCUPY_TURNS} 回合會被摧毀！</span>`
+    : `<span style="color:var(--red, #ef4444)">🔥 建築被佔領中：停產，每回合降一級，降到 0 級會被摧毀。</span>`);
+  if(!rows.length) return '';
+  return `<div class="enemy-info">${rows.map(r => `<div>${r}</div>`).join('')}<small style="color:var(--muted)">選取軍事單位後，對敵人按右鍵即可攻擊。</small></div>`;
+}
+
+// 軍事單位面板：攻防、生命、維護費與升級按鈕
+function militaryPanel(unit, type){
+  const m = type.military;
+  const up = upgradeInfo(unit);
+  const upgrade = up ? `<button data-unit-upgrade class="primary" ${up.ok ? '' : 'disabled'}>⬆️ 升級為 ${up.type.emoji} ${up.type.name}（${up.cost} ◈）</button>${up.ok ? '' : `<small>${up.reason}</small>`}` : '';
+  return `<span>${CLASS_NAMES[m.cls] || ''} · ⚔️ 攻擊 ${m.atk} · 🛡️ 防禦 ${m.def}${m.range ? ` · 🎯 射程 ${m.range}` : ''}</span><span>❤️ 生命 ${unitHp(unit)} / ${unitMaxHp(unit)} · 維護費每回合 ${type.upkeep || 0} ◈</span>${upgrade}<small style="color:var(--muted)">對敵人按右鍵攻擊（走得到就會先移動過去）。遠程單位不會被反擊；沒有戰鬥的回合會慢慢回血。</small>`;
+}
+
 export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFoundCity, onUpgradeTownCenter, onWorkersChange) {
   let el = $('buildingInfoContent');
   if(!el) return;
@@ -829,7 +957,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
     const canFound = canFoundCityWithSettler(selectedUnit.id, cell);
 	
     el.innerHTML = `<div class="unit-info"><b>${type?.emoji || '●'} ${type?.name || selectedUnit.type}</b><span>位置 (${selectedUnit.x}, ${selectedUnit.y})</span><span>移動力 ${selectedUnit.movesLeft} / ${type?.movement || 0}</span>
-	<span>${destination ? `前往 (${destination.x}, ${destination.y})` : '沒有移動指令'}</span>${selectedUnit.type === 'settler' ? 
+	<span>${destination ? `前往 (${destination.x}, ${destination.y})` : '沒有移動指令'}</span>${type?.military ? militaryPanel(selectedUnit, type) : ''}${selectedUnit.type === 'settler' ? 
 	`<button id="foundCityBtn" class="primary" ${canFound ? '' : 'disabled'}>🏘️ 在此建立新城市</button><small>${canFound ? '開拓者已抵達可建立城市的位置。' : '移動至城市範圍外、可放置城鎮中心的空地後即可建立城市。'}</small>` : ''}${type?.trade ? merchantPanel(selectedUnit, type) : ''}</div>`;
 	
     el.querySelector('#foundCityBtn')?.addEventListener('click', () => onFoundCity?.());
@@ -839,7 +967,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
   if(!state.inspectedCell) {
     const city = activeCity();
     const assigned = cityAssignedPopulation(city, state.board);
-    el.innerHTML = `<div class="city-population-summary"><b><span class="city-name-text">${city.name}</span> <button class="city-rename-btn" data-city-id="${city.id}" title="幫城市改名" style="padding:0 5px;font-size:11px;border-radius:6px">✏️</button> 人口管理</b><span>總人口 ${city.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(city, state.board)}</span></div>${powerSummaryHtml(city)}<span style="color:var(--muted)">尚未選取格子。點擊棋盤上的格子來查看地形與建築資訊。</span>`;
+    el.innerHTML = `<div class="city-population-summary"><b><span class="city-name-text">${city.name}</span> <button class="city-rename-btn" data-city-id="${city.id}" title="幫城市改名" style="padding:0 5px;font-size:11px;border-radius:6px">✏️</button> 人口管理</b><span>總人口 ${city.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(city, state.board)}</span></div>${powerSummaryHtml(city)}${stabilitySummaryHtml(city)}${districtSummaryHtml(city)}<span style="color:var(--muted)">尚未選取格子。點擊棋盤上的格子來查看地形與建築資訊。</span>`;
     return;
   }
 
@@ -872,8 +1000,9 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
   const selectedCity = cityOfCell(c);
   if(selectedCity){
     const assigned = cityAssignedPopulation(selectedCity, state.board);
-    html += `<div class="city-population-summary"><b><span class="city-name-text">${selectedCity.name}</span> <button class="city-rename-btn" data-city-id="${selectedCity.id}" title="幫城市改名" style="padding:0 5px;font-size:11px;border-radius:6px">✏️</button> 人口管理</b><span>總人口 ${selectedCity.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(selectedCity, state.board)}</span></div>${powerSummaryHtml(selectedCity)}`;
+    html += `<div class="city-population-summary"><b><span class="city-name-text">${selectedCity.name}</span> <button class="city-rename-btn" data-city-id="${selectedCity.id}" title="幫城市改名" style="padding:0 5px;font-size:11px;border-radius:6px">✏️</button> 人口管理</b><span>總人口 ${selectedCity.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(selectedCity, state.board)}</span></div>${powerSummaryHtml(selectedCity)}${stabilitySummaryHtml(selectedCity)}${districtSummaryHtml(selectedCity, c)}`;
   }
+  html += enemyInfoHtml(c);
 
   if(c.construction){
     const buildingId = c.construction.wonderId || c.construction.buildingId;
@@ -1191,6 +1320,7 @@ function unitEntries(entries){
           <div><b>簡介：</b>${unit.desc || ''}</div>
           ${details}
           <div style="margin-top:3px; color:var(--blue);"><b>移動消耗：</b>平原 1 · 丘陵／森林／沙漠／雪地／濕地 2 · 山地 3 · ${waterText}</div>
+          ${unit.military ? `<div style="margin-top:3px; color:#f87171;"><b>軍事：</b>${CLASS_NAMES[unit.military.cls] || ''} · ⚔️ 攻擊 ${unit.military.atk} · 🛡️ 防禦 ${unit.military.def}${unit.military.range ? ` · 🎯 射程 ${unit.military.range}` : ''} · ❤️ 生命 10（在有兵營的城市訓練 +${BARRACKS_HP_BONUS}）· 維護費每回合 ${unit.upkeep || 0} 金幣${unit.resource ? ` · 需要${resourceLabel(unit.resource)}` : ''}${unit.upgradesTo ? ` · 可升級為 ${UNIT_TYPES[unit.upgradesTo]?.emoji} ${UNIT_TYPES[unit.upgradesTo]?.name}` : ''}</div>` : ''}
           <div style="margin-top:3px; color:var(--gold);"><b>解鎖條件：</b>${unlockText}</div>
         </div>
       </div>`;

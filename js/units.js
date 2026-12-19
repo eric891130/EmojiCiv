@@ -1,6 +1,7 @@
 // 可生產單位與移動規則。單位資料存於 state.units；城市只保存自己的單位生產佇列。
 import { state } from './state.js';
-import { CARDS, TECH_TREE, CULTURE_TREE } from './config.js';
+import { CARDS, TECH_TREE, CULTURE_TREE, RESOURCES } from './config.js';
+import { isResourceRevealed } from './resources.js';
 import { cityOfCell } from './cities.js';
 import { unitsCanCrossWater, activeTreeEffects } from './effects.js';
 import { revealAround, UNIT_VISION } from './fog.js';
@@ -55,8 +56,88 @@ export const UNIT_TYPES = {
     requiresUnlock: true,
     trade: { base: 14, perCell: 3, capacity: 40 },
     minCities: 2
+  },
+  // ===== 軍事單位（目前只有單位與數值，戰鬥會在之後的外敵系統加入；升級、維護費見 military.js）=====
+  // military: { cls: 'melee' 近戰 | 'ranged' 遠程 | 'cavalry' 騎兵, atk 攻擊, def 防禦, range 射程（遠程才有）}
+  // upkeep：每回合金幣維護費；resource：需要擁有的戰略資源（城市領地內有這種資源才能生產）；upgradesTo：可花金幣升級成的下一代單位
+  warrior: {
+    id: 'warrior', name: '戰士', emoji: '🗡️', color: '#ef4444',
+    productionCost: 4, movement: 2, upkeep: 1,
+    military: { cls: 'melee', atk: 4, def: 4 },
+    upgradesTo: 'swordsman',
+    desc: '拿著簡單武器的戰士，開局就能訓練，用來守城與清除早期的蠻族。'
+  },
+  swordsman: {
+    id: 'swordsman', name: '劍士', emoji: '⚔️', color: '#dc2626',
+    productionCost: 9, movement: 2, upkeep: 2, resource: 'iron',
+    military: { cls: 'melee', atk: 8, def: 7 },
+    upgradesTo: 'musketman', requiresUnlock: true,
+    desc: '配備鐵劍與盾牌的步兵，需要城市領地內有鐵。'
+  },
+  musketman: {
+    id: 'musketman', name: '火槍手', emoji: '💂', color: '#c2410c',
+    productionCost: 14, movement: 2, upkeep: 2,
+    military: { cls: 'melee', atk: 12, def: 11 },
+    upgradesTo: 'infantry', requiresUnlock: true,
+    desc: '手持火繩槍的步兵，火力與防禦都勝過劍士。'
+  },
+  infantry: {
+    id: 'infantry', name: '步兵', emoji: '🪖', color: '#b91c1c',
+    productionCost: 20, movement: 2, upkeep: 3,
+    military: { cls: 'melee', atk: 16, def: 16 },
+    requiresUnlock: true,
+    desc: '近代化的步兵部隊，攻守兼備。'
+  },
+  archer: {
+    id: 'archer', name: '弓箭手', emoji: '🏹', color: '#f472b6',
+    productionCost: 6, movement: 2, upkeep: 1,
+    military: { cls: 'ranged', atk: 5, def: 3, range: 2 },
+    upgradesTo: 'crossbowman', requiresUnlock: true,
+    desc: '從遠處放箭的部隊，射程 2 格；攻擊不錯但防禦很弱，需要近戰單位保護。'
+  },
+  crossbowman: {
+    id: 'crossbowman', name: '弩手', emoji: '🎯', color: '#ec4899',
+    productionCost: 12, movement: 2, upkeep: 2,
+    military: { cls: 'ranged', atk: 10, def: 6, range: 2 },
+    upgradesTo: 'artillery', requiresUnlock: true,
+    desc: '使用機械弩的遠程部隊，射程 2 格。'
+  },
+  artillery: {
+    id: 'artillery', name: '砲兵', emoji: '💣', color: '#be185d',
+    productionCost: 24, movement: 2, upkeep: 3,
+    military: { cls: 'ranged', atk: 20, def: 8, range: 2 },
+    requiresUnlock: true,
+    desc: '威力強大的火砲部隊，射程 2 格。'
+  },
+  horseman: {
+    id: 'horseman', name: '騎手', emoji: '🐎', color: '#a855f7',
+    productionCost: 7, movement: 4, upkeep: 1, resource: 'horses',
+    military: { cls: 'cavalry', atk: 6, def: 3 },
+    upgradesTo: 'knight', requiresUnlock: true,
+    desc: '移動快速的騎兵，適合追擊掠奪者；需要城市領地內有馬。'
+  },
+  knight: {
+    id: 'knight', name: '騎士', emoji: '🏇', color: '#9333ea',
+    productionCost: 14, movement: 4, upkeep: 2, resource: 'horses',
+    military: { cls: 'cavalry', atk: 11, def: 8 },
+    upgradesTo: 'tank', requiresUnlock: true,
+    desc: '身穿重甲的騎兵，衝鋒時威力驚人；需要城市領地內有馬。'
+  },
+  tank: {
+    id: 'tank', name: '坦克', emoji: '🚜', color: '#7e22ce',
+    productionCost: 30, movement: 5, upkeep: 4, resource: 'oil',
+    military: { cls: 'cavalry', atk: 24, def: 16 },
+    requiresUnlock: true,
+    desc: '以內燃機驅動的裝甲部隊；需要城市領地內有石油。'
   }
 };
+
+// 帝國是否擁有某種戰略資源：任一城市領地內有這種資源，而且已經研究出來看得到
+export function hasStrategicResource(id){
+  if(!id) return true;
+  return isResourceRevealed(id) && (state.board || []).some(cell => cell.resource === id && cell.cityId !== null && cell.cityId !== undefined);
+}
+export const isMilitary = unitOrType => !!UNIT_TYPES[typeof unitOrType === 'string' ? unitOrType : unitOrType?.type]?.military;
 
 const WATER_COST = 2;   // 有 unitWaterCrossing 效果後，每格水域的移動力消耗
 
@@ -96,6 +177,7 @@ export function movementCost(cell, canCrossWater = false, unitType = null){
 //   機場：兩座機場之間直接運輸，花掉一整回合的移動力（不相鄰的一步）
 export function stepCost(from, to, unitType, ctx){
   if(!to) return Infinity;
+  if(ctx.blocked?.has(key(to.x, to.y))) return Infinity;   // 敵人（蠻族營地、敵方單位）擋住去路；要攻擊請對它按右鍵
   if(from && Math.abs(from.x - to.x) + Math.abs(from.y - to.y) > 1){
     return (transportOf(from) === 'air' && transportOf(to) === 'air') ? (UNIT_TYPES[unitType]?.movement || 1) : Infinity;
   }
@@ -107,7 +189,8 @@ export function stepCost(from, to, unitType, ctx){
   if(from && ctx.net.roads.has(key(from.x, from.y)) && ctx.net.roads.has(key(to.x, to.y))) return cost / 2;
   return cost;
 }
-const moveContext = board => ({ canCrossWater: unitsCanCrossWater(), net: transportNetwork(board) });
+const enemyKeys = () => new Set([...(state.enemies?.camps || []), ...(state.enemies?.units || [])].map(o => key(o.x, o.y)));
+const moveContext = board => ({ canCrossWater: unitsCanCrossWater(), net: transportNetwork(board), blocked: enemyKeys() });
 // 沿著路徑（不含起點）加總花費
 function pathCost(unit, path, board){
   const ctx = moveContext(board);
@@ -134,6 +217,7 @@ export function enqueueUnitProduction(city, unitType = 'settler'){
   if(!city || !type) return { error:'無法生產這種單位。' };
   if(!isUnitUnlocked(unitType)) return { error:`尚未解鎖${type.name}（需要${unitUnlockText(unitType)}）。` };
   if(type.minCities && (state.cities || []).length < type.minCities) return { error:`需要至少 ${type.minCities} 座城市才能生產${type.name}。` };
+  if(type.resource && !hasStrategicResource(type.resource)) return { error:`${type.name}需要城市領地內有${RESOURCES[type.resource]?.emoji || ''}${RESOURCES[type.resource]?.name || type.resource}。` };
   city.unitQueue ||= [];
   city.constructionQueue ||= [];
   city.productionOrder = [...new Set([...(city.productionOrder || []), ...city.constructionQueue.map(project => project.id), ...city.unitQueue.map(project => project.id)])];
@@ -225,7 +309,11 @@ function findPath(unit, destination, board){
 // 單位這回合（剩餘移動力內）可以走到的所有格子，回傳 "x,y" 的 Set（不含起點）
 // 商人不能手動移動，回傳空集合
 export function reachableCells(unit, board = state.board){
-  const result = new Set();
+  return new Set(reachableCosts(unit, board).keys());
+}
+// 同上，但回傳 Map："x,y" → 走到那格要花的移動力
+export function reachableCosts(unit, board = state.board){
+  const result = new Map();
   if(!unit || UNIT_TYPES[unit.type]?.trade) return result;
   const budget = Number(unit.movesLeft) || 0;
   if(budget <= 0) return result;
@@ -252,7 +340,7 @@ export function reachableCells(unit, board = state.board){
       if(candidate < (distances.get(next) ?? Infinity)){
         distances.set(next, candidate);
         pending.add(next);
-        if(next !== start) result.add(next);
+        if(next !== start) result.set(next, candidate);
       }
     }
   }
@@ -386,17 +474,23 @@ export function orderUnitMovement(unitId, destination, board = state.board){
   return { ...result, unit };
 }
 
+// 回合「結束」時呼叫：還有移動指令的單位，用這回合剩下的移動力沿路線前進。
+// （不在新回合一開始就自動走，玩家在新回合還能先改路線；按下結束回合才會繼續走）
 export function advanceUnitMovement(units, board){
   const movedUnits = [];
   for(const unit of units || []){
-    const type = UNIT_TYPES[unit.type];
-    if(!type) continue;
-    unit.movesLeft = type.movement;
-    if(!unit.destination) continue;
+    if(!UNIT_TYPES[unit.type] || !unit.destination) continue;
     const result = followUnitOrder(unit, board);
     movedUnits.push({ unit, ...result });
   }
   return movedUnits;
+}
+// 新回合開始：所有單位的移動力補滿（不會自動移動）
+export function resetUnitMoves(units){
+  for(const unit of units || []){
+    const type = UNIT_TYPES[unit.type];
+    if(type) unit.movesLeft = type.movement;
+  }
 }
 
 export function canFoundCityWithSettler(unitId, cell){

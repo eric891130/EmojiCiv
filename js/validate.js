@@ -1,7 +1,7 @@
 // 設定檢查器：啟動時掃過 CARDS / cardPool / 科技樹 / 文化樹，把「寫錯」的地方用白話講出來，
 // 而不是讓建築「安靜地沒有效果」。回傳問題清單（空陣列 = 沒問題）。
 // 規則來源是 effects.js 的登記表，所以新增效果類型時，這裡不用改。
-import { CARDS, OUTPUTS, LANDFORM_NAMES, BIOME_NAMES, TECH_TREE, CULTURE_TREE, cardPool } from './config.js';
+import { CARDS, OUTPUTS, LANDFORM_NAMES, BIOME_NAMES, TECH_TREE, CULTURE_TREE, cardPool, ERAS } from './config.js';
 import { EFFECT_TYPES, TREE_EFFECT_TYPES } from './effects.js';
 import { targetList } from './board.js';
 import { UNIT_TYPES } from './units.js';
@@ -46,7 +46,7 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
     }
   };
 
-  const CARD_FIELDS = ['name', 'emoji', 'type', 'rarity', 'cost', 'upkeep', 'landforms', 'biomes', 'preserveForest', 'requiresRiver', 'upgradesTo', 'upgradeCost', 'buildTurns', 'productionCost', 'productionTurns', 'effects', 'desc', 'isTownCenter', 'power', 'transport'];
+  const CARD_FIELDS = ['name', 'emoji', 'type', 'rarity', 'cost', 'upkeep', 'landforms', 'biomes', 'preserveForest', 'requiresRiver', 'upgradesTo', 'upgradeCost', 'buildTurns', 'productionCost', 'productionTurns', 'effects', 'desc', 'isTownCenter', 'power', 'transport', 'stability'];
   for (const id in cards) {
     const c = cards[id], at = `CARDS.${id}`;
     if (typeof c.name !== 'string' || !c.name) bad(at, '缺少 name。');
@@ -63,6 +63,7 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
     if(c.productionTurns !== undefined && (!Number.isInteger(c.productionTurns) || c.productionTurns < 1)) bad(at, 'productionTurns 必須是正整數。');
     if(c.rarity === 'wonder' && c.upgradesTo && (Array.isArray(c.upgradesTo) ? c.upgradesTo.length > 0 : true)) bad(at, '奇觀不能設定升級或改造目標。');
     if(c.transport !== undefined && !['road', 'port', 'air'].includes(c.transport)) bad(at, "transport 只能是 'road'、'port' 或 'air'。");
+    if(c.stability !== undefined && !(Number.isFinite(c.stability) && c.stability > 0)) bad(at, 'stability 必須是正數（娛樂建築提供的穩定度）。');
     if(c.rarity !== 'wonder' && c.buildTurns !== undefined) bad(at, 'buildTurns 只能用於 rarity 為 wonder 的奇觀。');
 
     // 檢查升級目標是否真實存在於 CARDS 中
@@ -121,7 +122,7 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
   const wonderUnlockable = new Set();
   const upgradeOnlyBuildings = new Set(); // 👈 記錄僅限升級獲得的建築
   const upgradeTargets = new Set(); // 👈 用來收集所有「可透過升級取得」的建築目標
-  const TREE_FIELDS = ['name', 'icon', 'cost', 'requires', 'desc', 'unlocked', 'effects'];
+  const TREE_FIELDS = ['name', 'icon', 'cost', 'requires', 'era', 'desc', 'unlocked', 'effects'];
   
   // 先掃描所有 CARDS，把被當作升級目標的建築全部收集起來
   for (const id in cards) {
@@ -148,6 +149,8 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
       if (!isNum(n.cost)) bad(at, 'cost 必須是數字。');
       if (!Array.isArray(n.requires)) bad(at, 'requires 必須是陣列（沒有前置就寫 []）。');
       else for (const r of n.requires) if (!(r in tree)) bad(at, `requires 裡的 "${r}" 不是這棵樹的節點 id。`);
+      if (!Number.isInteger(n.era) || !ERAS[n.era]) bad(at, `era 必須是 ERAS 的索引（0～${ERAS.length - 1}）。`);
+      else if (Array.isArray(n.requires)) for (const r of n.requires) if (tree[r] && tree[r].era > n.era) bad(at, `前置 "${r}" 的時代比這個節點晚，時代分段會亂掉。`);
       if ('effect' in n) bad(at, '"effect" 已改為 "effects"（陣列），例如 effects:[{type:\'unlockBuilding\', target:\'watermill\'}]。');
       if ('modifyCell' in n) bad(at, '"modifyCell" 函式已移除：請改用 effects 裡的 buildingBonus / effectBoost（見 config.js 說明）。');
       for (const k in n) if (!TREE_FIELDS.includes(k) && k !== 'effect' && k !== 'modifyCell') bad(at, `未知的欄位 "${k}"（可用：${TREE_FIELDS.join(' / ')}）。`);

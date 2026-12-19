@@ -5,7 +5,7 @@ import { updateDynamicTreeCosts,TECH_TREE, CULTURE_TREE } from './config.js';
 import { availableCardPool} from './game.js';
 import { describeTreeNode } from './effects.js';
 import { onPolicyNodeUnlocked } from './policy.js';
-import { POLICY_CARDS } from './config.js';
+import { POLICY_CARDS, ERAS } from './config.js';
 import { showToast, pulseElement } from './anim.js';
 import { layoutTree, edgePath } from './treeLayout.js';
 
@@ -48,7 +48,7 @@ export function renderTree(kind, onNodeClick) {
   el.innerHTML = '';
   $(meta.pointsStatId).textContent = `${meta.icon} ${state[meta.pointsKey]} 點`;
 
-  const layout = layoutTree(tree, { vertical: true, nodeW: 152, rowGap: 14 });   // 由上而下的分層圖排版。其他排法：layoutTree(tree) 由左而右；layoutGrid(tree) 固定 5 欄網格（需自行 import）
+  const layout = layoutTree(tree, { vertical: true, nodeW: 152, nodeH: 64, rowGap: 14 });   // 由上而下的分層圖排版。其他排法：layoutTree(tree) 由左而右；layoutGrid(tree) 固定 5 欄網格（需自行 import）
 
   const scroller = document.createElement('div');
   scroller.className = 'tech-tree-scroller';
@@ -110,6 +110,18 @@ export function renderTree(kind, onNodeClick) {
     path.setAttribute('marker-end', `url(#${unlocked ? markerOn : markerOff})`);
     svg.appendChild(path);
   }
+  // 時代分段：每個時代一條底色帶，左上角標示時代名稱（畫在連線與節點下面）
+  for(const band of layout.eraBands || []) {
+    const era = ERAS[band.era];
+    if(!era) continue;
+    const div = document.createElement('div');
+    div.className = `tree-era-band ${band.era % 2 ? 'odd' : 'even'}`;
+    div.style.cssText = layout.vertical
+      ? `position:absolute; left:0; top:${band.start}px; width:${layout.width}px; height:${band.end - band.start}px; z-index:0;`
+      : `position:absolute; top:0; left:${band.start}px; height:${layout.height}px; width:${band.end - band.start}px; z-index:0;`;
+    div.innerHTML = `<span class="tree-era-label">${era.icon} ${era.name}</span>`;
+    wrapper.appendChild(div);
+  }
   wrapper.appendChild(svg);
 
   for(const id in tree) {
@@ -119,7 +131,7 @@ export function renderTree(kind, onNodeClick) {
     const div = document.createElement('div');
     div.id = `${p}-node-${id}`;
     div.className = `tech-node ${statusClass}`;
-    div.style.cssText = `position:absolute; left:${pos.x}px; top:${pos.y}px; width:${pos.w}px; height:${pos.h}px; box-sizing:border-box; padding:0 12px; z-index:2; white-space:nowrap;`;
+    div.style.cssText = `position:absolute; left:${pos.x}px; top:${pos.y}px; width:${pos.w}px; height:${pos.h}px; box-sizing:border-box; padding:0 8px; z-index:2; white-space:nowrap;`;
     div.innerHTML = `<span class="tech-icon">${node.icon}</span><span class="tech-name">${node.name}</span>`;
     div.addEventListener('click', () => { if(onNodeClick) onNodeClick(id); });
     wrapper.appendChild(div);
@@ -141,7 +153,7 @@ export function openTreeModal(kind, id) {
   selectedNode[kind] = id;
   $(`${p}ModalTitle`).textContent = `${node.icon} ${node.name}`;
   $(`${p}ModalDesc`).innerHTML = describeTreeNode(node);
-  $(`${p}ModalCost`).textContent = `${meta.costLabel}：${node.cost} ${meta.icon}`;
+  $(`${p}ModalCost`).textContent = `${meta.costLabel}：${node.cost} ${meta.icon}` + (ERAS[node.era] ? `　・　${ERAS[node.era].icon} ${ERAS[node.era].name}` : '');
 
   const statusEl = $(`${p}ModalStatus`);
   const btn = $(`${p}ModalResearchBtn`);

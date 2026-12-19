@@ -10,6 +10,9 @@ import { getRandomMissions } from './game.js';
 import { findMissionTemplate } from './missions.js';
 import { seedLegacyWorkers, normalizeWorkerAssignments } from './workers.js';
 import { UNIT_TYPES } from './units.js';
+import { sanitizeMilitaryUnits } from './military.js';
+import { sanitizeEnemies } from './combat.js';
+import { ensureGreatPeople } from './greatpeople.js';
 import { CIVILIZATIONS, applyCivilization } from './civs.js';
 
 export function writeSave() {
@@ -164,6 +167,9 @@ export function applySave(data) {
   }
   setState(data.state);
   state.units = Array.isArray(state.units) ? state.units : [];
+  sanitizeMilitaryUnits();
+  sanitizeEnemies();
+  ensureGreatPeople();
   state.selectedUnitId = null;
   state.renovatedUnlocks = Array.isArray(state.renovatedUnlocks) ? state.renovatedUnlocks.filter(id => Object.hasOwn(CARDS, id)) : [];
   // 先全部重置，避免殘留上一局的解鎖狀態

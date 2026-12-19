@@ -52,7 +52,7 @@
   <button class="tab-btn" data-tab="culture"><span class="tab-ico">🏛️</span>文化</button>
   <button class="tab-btn" data-tab="missions"><span class="tab-ico">📜</span>任務</button>
   <button class="tab-btn" data-tab="trade"><span class="tab-ico">🔒</span>交易</button>
-  <button class="tab-btn" data-tab="religion"><span class="tab-ico">⛪</span>宗教</button>
+  <button class="tab-btn" data-tab="religion"><span class="tab-ico">🔒</span>宗教</button>
   <button class="tab-btn" data-tab="policy"><span class="tab-ico">📋</span>政策</button>
   <button class="tab-btn" data-tab="greatpeople"><span class="tab-ico">🌟</span>偉人</button>
 </nav>
@@ -60,6 +60,7 @@
   <button class="tab-btn" data-tab="victory"><span class="tab-ico">🚀</span>勝利目標</button>
   <button class="tab-btn" data-tab="achievements"><span class="tab-ico">🏆</span>本局成就</button>
   <button class="tab-btn" data-tab="encyclopedia"><span class="tab-ico">📖</span>圖鑑</button>
+  <button class="tab-btn" data-tab="districts"><span class="tab-ico">🧩</span>建築區</button>
 </nav>
 
 <div id="tab-city" class="tab-content active">
@@ -120,7 +121,7 @@
 <div id="tab-greatpeople" class="tab-content">
   <main class="layout" style="grid-template-columns: 1fr; max-width: 1000px;">
     <section class="panel">
-      <div class="panel-head"><div><h2>偉人</h2><p>尚未開放，敬請期待。</p></div></div>
+      <div class="panel-head"><div><h2>偉人</h2><p>對應類別的建築會累積偉人點數，點數夠了就能招募。</p></div></div>
       <div class="section-body"></div>
     </section>
   </main>
@@ -166,6 +167,21 @@
         <div><h2>任務中心</h2><p>達成目標並手動領取獎勵，完成後將自動刷新並補充新任務！</p></div>
       </div>
       <div class="section-body" id="missionsContainer"></div>
+    </section>
+  </main>
+</div>
+
+<div id="tab-districts" class="tab-content">
+  <main class="layout" style="grid-template-columns: 1fr; max-width: 1000px;">
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>建築區</h2>
+          <p>同一座城市裡，彼此相鄰串在一起的建築湊齊組合，就會成立建築區，整區一起獲得加成。一座建築只能屬於一個區，高級區優先判定。</p>
+        </div>
+        <strong id="districtCount" style="color:var(--gold); white-space:nowrap;">—</strong>
+      </div>
+      <div class="section-body" id="districtsContainer"></div>
     </section>
   </main>
 </div>

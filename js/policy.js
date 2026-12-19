@@ -26,10 +26,27 @@ export function unlockedNodeCount(){
   for(const tree of [TECH_TREE, CULTURE_TREE]) for(const id in tree) if(tree[id].unlocked) n++;
   return n;
 }
+// 某個時代的節點解鎖狀況：{ tech:{ unlocked, total }, culture:{ unlocked, total } }
+export function eraNodeCount(eraIndex){
+  const count = tree => {
+    let unlocked = 0, total = 0;
+    for(const id in tree){
+      if((tree[id].era ?? 0) !== eraIndex) continue;
+      total++;
+      if(tree[id].unlocked) unlocked++;
+    }
+    return { unlocked, total };
+  };
+  return { tech: count(TECH_TREE), culture: count(CULTURE_TREE) };
+}
+// 目前時代：科技樹解鎖目前時代的節點達到 techAdvance 個，或文化樹達到 cultureAdvance 個，就進入下一個時代（可以連續前進）
+export function eraAdvanceReached(eraIndex){
+  const e = ERAS[eraIndex], n = eraNodeCount(eraIndex);
+  return n.tech.unlocked >= (e.techAdvance ?? Infinity) || n.culture.unlocked >= (e.cultureAdvance ?? Infinity);
+}
 export function currentEraIndex(){
-  const n = unlockedNodeCount();
   let era = 0;
-  ERAS.forEach((e, i) => { if(n >= e.minNodes) era = i; });
+  while(era < ERAS.length - 1 && eraAdvanceReached(era)) era++;
   return era;
 }
 export const currentEra = () => ERAS[currentEraIndex()];
@@ -43,7 +60,15 @@ export function policySource(id){
   return null;
 }
 export const isPolicyUnlocked = id => !!policySource(id)?.node.unlocked;
-export const isPolicyObsolete = (id, era = currentEraIndex()) => POLICY_CARDS[id]?.obsoleteEra !== undefined && era >= POLICY_CARDS[id].obsoleteEra;
+// 讓這張政策卡失效的節點：{ kind:'tech'|'culture', node }；沒有設定 obsoletedBy 就回傳 null
+export function policyObsoleteSource(id){
+  const nodeId = POLICY_CARDS[id]?.obsoletedBy;
+  if(TECH_TREE[nodeId]) return { kind: 'tech', node: TECH_TREE[nodeId] };
+  if(CULTURE_TREE[nodeId]) return { kind: 'culture', node: CULTURE_TREE[nodeId] };
+  return null;
+}
+// 解鎖 obsoletedBy 指定的節點後失效（第二個參數保留給舊的呼叫方式，已不使用）
+export const isPolicyObsolete = (id, _era) => !!policyObsoleteSource(id)?.node.unlocked;
 export const slotAccepts = (slot, id) => !slot.accepts || slot.accepts === POLICY_CARDS[id]?.category;
 export const slotOf = id => POLICY_SLOTS.find(slot => state?.policies?.slots?.[slot.id] === id) || null;
 export const swapCost = () => POLICY_SWAP_COST.base + POLICY_SWAP_COST.perEra * currentEraIndex();
@@ -124,7 +149,7 @@ export function syncPolicies(){
     const id = p.slots[slot.id];
     if(id && isPolicyObsolete(id, era)){
       p.slots[slot.id] = null;
-      events.push(`📋 政策「${POLICY_CARDS[id].name}」在${ERAS[era].name}已經過時，自動從${slot.name}移除。`);
+      events.push(`📋 政策「${POLICY_CARDS[id].name}」因為解鎖了「${policyObsoleteSource(id).node.name}」而失效，自動從${slot.name}移除。`);
     }
   }
   return events;

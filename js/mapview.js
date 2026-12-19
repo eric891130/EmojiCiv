@@ -173,6 +173,28 @@ export function drawMap(canvas, vp, data){
     }
   }
 
+  // 3.6) 建築區外框（虛線，近景、遠景）
+  if(data.districtOf && (detail === 'icons' || detail === 'blocks')){
+    ctx.lineWidth = Math.max(1, cell * 0.08);
+    ctx.setLineDash([Math.max(2, cell * 0.18), Math.max(2, cell * 0.12)]);
+    const inset = Math.max(1, cell * 0.1);
+    for(let y = vp.y0; y < vp.y0 + vp.w; y++) for(let x = vp.x0; x < vp.x0 + vp.w; x++){
+      const c = at(x, y); const d = c && data.districtOf(c); if(!d) continue;
+      ctx.strokeStyle = d.color; ctx.beginPath();
+      const l = X(x) + inset, t = Y(y) + inset, r = X(x) + cell - inset, b = Y(y) + cell - inset;
+      for(const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]){
+        const n = at(x + dx, y + dy);
+        if(n && data.districtOf(n)?.key === d.key) continue;
+        if(dy === -1){ ctx.moveTo(l, t); ctx.lineTo(r, t); }
+        else if(dy === 1){ ctx.moveTo(l, b); ctx.lineTo(r, b); }
+        else if(dx === -1){ ctx.moveTo(l, t); ctx.lineTo(l, b); }
+        else { ctx.moveTo(r, t); ctx.lineTo(r, b); }
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
   // 3.5) 道路（交通建築鋪出的路）
   if(data.roads && data.roads.size && detail !== 'blocks-lite'){
     ctx.strokeStyle = 'rgba(214,170,110,.9)'; ctx.lineCap = 'round';
@@ -247,6 +269,32 @@ export function drawMap(canvas, vp, data){
       ctx.beginPath(); ctx.arc(X(u.x) + cell / 2, Y(u.y) + cell * 0.3, rad, 0, Math.PI * 2);
       ctx.fillStyle = data.unitColor(u); ctx.fill();
       ctx.strokeStyle = data.selectedUnitId === u.id ? '#d4a017' : '#fff'; ctx.lineWidth = data.selectedUnitId === u.id ? 2 : 1; ctx.stroke();
+    }
+  }
+
+  // 5.5) 敵人（蠻族營地、敵方單位）與可攻擊目標
+  if(data.enemies && data.enemies.length && detail !== 'colors'){
+    for(const foe of data.enemies){
+      if(foe.x < vp.x0 || foe.y < vp.y0 || foe.x >= vp.x0 + vp.w || foe.y >= vp.y0 + vp.w) continue;
+      const cx = X(foe.x) + cell / 2, cy = Y(foe.y) + cell / 2;
+      if(detail === 'icons'){
+        ctx.fillStyle = 'rgba(239,68,68,.25)'; ctx.fillRect(X(foe.x) + 1, Y(foe.y) + 1, cell - 2, cell - 2);
+        ctx.font = `${Math.floor(cell * 0.62)}px system-ui, "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+        ctx.fillText(data.enemyEmoji(foe), cx, cy);
+      } else {
+        const rad = Math.max(2.5, cell * 0.22);
+        ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.fillStyle = foe.camp ? '#7f1d1d' : '#ef4444'; ctx.fill();
+        ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
+      }
+    }
+  }
+  if(data.attackable && data.attackable.size && detail !== 'colors'){
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = Math.max(1.5, cell * 0.1);
+    for(const k of data.attackable){
+      const [x, y] = k.split(',').map(Number);
+      if(x < vp.x0 || y < vp.y0 || x >= vp.x0 + vp.w || y >= vp.y0 + vp.w) continue;
+      ctx.strokeRect(X(x) + 1, Y(y) + 1, cell - 2, cell - 2);
     }
   }
 

@@ -11,6 +11,7 @@
 //    target  對象建築：單一 id、id 陣列、或 'any'（任何建築）
 //    targetType  對象建築類型：比對 CARDS[id].type，例如 '生產'、'人口'、'科技'
 // ============================================================================
+import { applyDistrictBonuses } from './districts.js';
 import { CARDS, OUTPUTS, LANDFORM_NAMES, BIOME_NAMES, TECH_TREE, CULTURE_TREE, POLICY_CARDS, POLICY_CATEGORIES } from './config.js';
 import { neighbors, buildingsWithin, countMatching, uniqueBuildingTypes, matchesTarget, targetList, riverEdgeCount } from './board.js';
 import { assignedWorkers } from './workers.js';
@@ -273,6 +274,8 @@ export function describeTreeNode(node) {
   // 這個科技 / 文化節點解鎖的政策卡（政策卡上記著 unlockedBy）
   const nodeId = Object.keys(CULTURE_TREE).find(id => CULTURE_TREE[id] === node) || Object.keys(TECH_TREE).find(id => TECH_TREE[id] === node);
   const policies = nodeId ? Object.values(POLICY_CARDS).filter(p => p.unlockedBy === nodeId).map(p => `解鎖政策卡【${p.icon} ${p.name}】（${POLICY_CATEGORIES[p.category]?.name || ''}卡）`) : [];
+  // 解鎖這個節點會讓哪些政策卡失效（政策卡上記著 obsoletedBy）
+  if (nodeId) policies.push(...Object.values(POLICY_CARDS).filter(p => p.obsoletedBy === nodeId).map(p => `⌛ 政策卡【${p.icon} ${p.name}】失效`));
   if ((!node.effects || !node.effects.length) && !policies.length) return '（無特殊效果）';
   // 取得每個效果的文字說明陣列
   const parts = [...(node.effects || []).map(describeTreeEffect).filter(Boolean), ...policies];
@@ -342,6 +345,8 @@ export function computeCellStats(board){
     for(const [output, amount] of Object.entries(res.bonus)) c.stats[output] += amount * effectFactor(c, output, amount);
   }  // 第 4 輪：電力（電氣化後，通電的建築獲得 power.bonus）
   computePower(board, effectFactor);
+  // 第 5 輪：建築區（相連建築湊齊組合，整區產出 +%）
+  applyDistrictBonuses(board);
 }
 
 // 建造某建築「當下」會一次性獲得什麼：回傳 { output: 數量 }（只含非 0 的項目）
@@ -445,6 +450,7 @@ export function describeCard(card){
     port: '⚓ 交通：站在這裡的單位可以直接出海（不需要航海科技）。',
     air: '✈️ 交通：機場之間可以單點運輸，花掉單位一整回合的移動力。'
   };
+  if(card.stability) desc += `<span class="card-stability" style="display:block;margin-top:3px;color:#fcd34d">⚖️ 城市穩定度 +${card.stability}（隨等級倍增）</span>`;
   if(TRANSPORT_TEXT[card.transport]) desc += `<span class="card-transport" style="display:block;margin-top:3px;color:#9fd3ff">${TRANSPORT_TEXT[card.transport]}</span>`;
 
   // 3. 已解鎖科技 / 文化帶來的加成（解鎖後卡牌描述會自動更新）

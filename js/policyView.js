@@ -5,17 +5,18 @@
 import { state, message, playSound } from './state.js';
 import { POLICY_CARDS, POLICY_SLOTS, POLICY_CATEGORIES, ERAS } from './config.js';
 import { describeTreeEffect } from './effects.js';
-import { ensurePolicyState, currentEraIndex, unlockedNodeCount, isPolicyUnlocked, isPolicyObsolete, policySource, slotAccepts, slotOf, changePrice, swapCost, placePolicy, removePolicy } from './policy.js';
+import { ensurePolicyState, currentEraIndex, eraNodeCount, policyObsoleteSource, unlockedNodeCount, isPolicyUnlocked, isPolicyObsolete, policySource, slotAccepts, slotOf, changePrice, swapCost, placePolicy, removePolicy } from './policy.js';
 
 let picked = null;   // 點選模式：目前選中的政策卡 id
 
 const effectText = card => (card.effects || []).map(describeTreeEffect).filter(Boolean).join('<br>');
 const priceText = () => { const p = changePrice(); return p.free ? '免費更換' : `${p.gold} ◈`; };
+const nodeText = s => s ? `${s.kind === 'tech' ? '科技' : '文化'}「${s.node.icon || ''} ${s.node.name}」` : '';
 const sourceText = id => { const s = policySource(id); return s ? `${s.kind === 'tech' ? '科技' : '文化'}「${s.node.icon || ''} ${s.node.name}」` : '尚未設定'; };
 
 function cardHtml(id, { draggable = false, extra = '' } = {}){
   const card = POLICY_CARDS[id], cat = POLICY_CATEGORIES[card.category];
-  const obsoleteNote = card.obsoleteEra !== undefined ? `<small class="policy-obsolete-note">⌛ ${ERAS[card.obsoleteEra].name}淘汰</small>` : '';
+  const obsoleteNote = policyObsoleteSource(id) ? `<small class="policy-obsolete-note">⌛ 解鎖${nodeText(policyObsoleteSource(id))}後失效</small>` : '';
   return `<article class="policy-card${picked === id ? ' picked' : ''}" data-card="${id}" ${draggable ? 'draggable="true"' : ''} style="--slot-color:${cat.color}">
     <header><b>${card.icon} ${card.name}</b><span class="policy-cat">${cat.icon} ${cat.name}</span></header>
     <p>${effectText(card)}</p><small class="policy-desc">${card.desc || ''}</small>${obsoleteNote}${extra}</article>`;
@@ -27,11 +28,11 @@ export function renderPolicyTab(rerender){
   const head = document.querySelector('#tab-policy .panel-head p');
   if(head) head.textContent = '把右邊的政策卡拖進左邊的槽位就會生效（也可以先點卡片、再點槽位）。放進空槽免費；替換或拆下要用免費更換次數或金幣。';
   const p = ensurePolicyState();
-  const era = currentEraIndex(), next = ERAS[era + 1], n = unlockedNodeCount();
+  const era = currentEraIndex(), next = ERAS[era + 1], n = unlockedNodeCount(), eraNow = eraNodeCount(era);
   if(picked && (!isPolicyUnlocked(picked) || isPolicyObsolete(picked, era))) picked = null;
 
   const eraBox = `<div class="policy-era"><span class="policy-era-name">${ERAS[era].icon} ${ERAS[era].name}</span>
-    <span>${next ? `已解鎖 ${n} 個科技／文化節點，再 ${next.minNodes - n} 個進入 ${next.icon} ${next.name}` : `已解鎖 ${n} 個節點，已是最後一個時代`}</span>
+    <span>${next ? `本時代科技 ${eraNow.tech.unlocked}／${ERAS[era].techAdvance}、文化 ${eraNow.culture.unlocked}／${ERAS[era].cultureAdvance}，任一項達標即進入 ${next.icon} ${next.name}` : `已解鎖 ${n} 個節點，已是最後一個時代`}</span>
     <span>免費更換：<b>${p.freeSwaps}</b> 次 · 沒有免費次數時，替換或拆下一張卡要 ${swapCost()} ◈</span></div>`;
 
   // 左：槽位（直向）
@@ -54,7 +55,7 @@ export function renderPolicyTab(rerender){
     ? Object.keys(POLICY_CATEGORIES).map(catId => usable.filter(id => POLICY_CARDS[id].category === catId).map(id => cardHtml(id, { draggable: true })).join('')).join('')
     : '<p class="policy-none">目前沒有可放入的政策卡。研究科技或文化節點來解鎖更多政策卡。</p>';
   const lockedHtml = locked.map(id => `<li>${POLICY_CARDS[id].icon} ${POLICY_CARDS[id].name}（${POLICY_CATEGORIES[POLICY_CARDS[id].category].name}）<small>🔒 需要${sourceText(id)}</small></li>`).join('');
-  const obsoleteHtml = obsolete.map(id => `<li>${POLICY_CARDS[id].icon} ${POLICY_CARDS[id].name}<small>已在${ERAS[POLICY_CARDS[id].obsoleteEra].name}淘汰</small></li>`).join('');
+  const obsoleteHtml = obsolete.map(id => `<li>${POLICY_CARDS[id].icon} ${POLICY_CARDS[id].name}<small>已因${nodeText(policyObsoleteSource(id))}失效</small></li>`).join('');
 
   root.innerHTML = `${eraBox}<div class="policy-layout">
     <div class="policy-slots">${slots}</div>

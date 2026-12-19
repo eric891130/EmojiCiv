@@ -1,10 +1,11 @@
+import { renderDistrictsTab } from './render.js';
 import { state, setState, soundEnabled, setSoundEnabled, playSound, message } from './state.js';
 import { HAND_LIMIT, LANDFORM_NAMES, BIOME_NAMES, CARDS, OUTPUTS, BASE_PER_TURN, TECH_TREE, CULTURE_TREE, MISSION_POOL, EVENT_POOL, cardPool, MAX_TURNS, VERSION, RARITY_CONFIG, updateDynamicTreeCosts, setMapSize, DEFAULT_MAP_SIZE} from './config.js';
-import { rand, calculate, terrainMap, terrainMapAsync, createGameState, availableCardPool, shuffle, drawFromDeck, makeCardOffers, refreshCardShop, calculateTotalScore, getScoreBreakdown, getRandomMissions, endTurn, placeCard, foundCity, demolishCell, previewPlacement, upgradeInspectedBuilding, upgradeTownCenter, queueBuildingConstruction, reorderCityProduction, queueCityUnit, moveSelectedUnitTo, changeBuildingWorkers, addLog } from './game.js';
+import { rand, calculate, terrainMap, terrainMapAsync, createGameState, availableCardPool, shuffle, drawFromDeck, makeCardOffers, refreshCardShop, calculateTotalScore, getScoreBreakdown, getRandomMissions, endTurn, placeCard, foundCity, demolishCell, previewPlacement, upgradeInspectedBuilding, upgradeTownCenter, queueBuildingConstruction, reorderCityProduction, queueCityUnit, buyCityUnit, moveSelectedUnitTo, changeBuildingWorkers, addLog } from './game.js';
 import { countBuilding, uniqueBuildingTypes } from './board.js';
 import { flashStats, showTurnBanner, confetti, showToast, glowElement } from './anim.js';
 import { claimMissionReward } from './missions.js';
-import { renderReligionTab, upgradeReligion, renameReligion, getReligion, religionName, religionLevel, equipAffix, unequipAffix } from './religion.js';
+import { renderReligionTab, religionUnlocked, upgradeReligion, renameReligion, getReligion, religionName, religionLevel, equipAffix, unequipAffix } from './religion.js';
 import { activeCity, getCities, getCity, pickEventCity, cityOfCell, setActiveCity } from './cities.js';
 import { panView, zoomView, renderBoard, renderHand, renderMissions, focusProductionItem, updateAllTabNotifications, renderLog, renderBuildingInfo, renderProductionPanel, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, resetEncyclopediaFilters, setMerchantChoice, getUnitDisplayMode, setUnitDisplayMode } from './render.js';
 import { TREES, renderTree, openTreeModal, closeTreeModal, unlockSelectedNode } from './trees.js';
@@ -14,12 +15,14 @@ import { validateCards } from './validate.js';
 import { describeCard } from './effects.js';
 import { randomSeed, parseSeed } from './mapgen.js';
 import { UNIT_TYPES, setMerchantMode, dispatchMerchant, cancelMerchantMission } from './units.js';
+import { upgradeUnit } from './military.js';
 import { renderVictoryTab, holdCultureFestival, victoryTitle, victoryText, techVictoryStatus, declareVictory } from './victory.js';
 import { updateAchievements, renderAchievements } from './achievements.js';
 import { setupUpgradeMap } from './upgradeMap.js';
 import { updateFog, isExplored } from './fog.js';
 import { syncPolicies } from './policy.js';
 import { renderPolicyTab } from './policyView.js';
+import { renderGreatPeopleTab } from './greatpeople.js';
 import { CIVILIZATIONS, CIV_IDS, applyCivilization, currentCiv } from './civs.js';
 
 const $ = id => document.getElementById(id);
@@ -75,8 +78,14 @@ function render(){
     case 'missions': renderMissions(claimMission); break;
     case 'religion': renderReligionTab(render); break;
     case 'policy': renderPolicyTab(render); break;
+    case 'greatpeople': renderGreatPeopleTab(result => {
+      if(result?.error){ message(result.error, true); return; }
+      if(result?.text){ addLog(result.text); message(result.text, false, true); playSound('win'); }
+      calculate(); render();
+    }); break;
 	case 'trade': renderTradeTab(); break;
 	case 'encyclopedia': renderEncyclopedia(); setupUpgradeMap(); break;
+	case 'districts': renderDistrictsTab(); break;
 	case 'achievements': renderAchievements(); break;
 	case 'victory': renderVictoryTab(); break;
   }
@@ -91,6 +100,13 @@ function renderStats(){
     const tier = tradeTier();
     const ico = tradeBtn.querySelector('.tab-ico');
     if(ico) ico.textContent = tier === 0 ? '🔒' : tier === 1 ? '🏪' : tier === 2 ? '🏢' : '📈';
+  }
+  const religionIco = document.querySelector('.tab-btn[data-tab="religion"] .tab-ico');
+  if(religionIco){
+    const open = religionUnlocked();
+    if(open && religionIco.textContent === '🔒' && religionIco.dataset.wasLocked) showToast('<b>宗教系統已開放！</b><br>到左側「宗教」分頁選擇你的信仰。', { icon: '⛪', color: '#d9a8ff', ms: 3500 });
+    religionIco.dataset.wasLocked = open ? '' : '1';
+    religionIco.textContent = open ? '⛪' : '🔒';
   }
   $('turnStat').textContent = `${Math.min(state.turn, MAX_TURNS)} / ${MAX_TURNS}`;
   $('phaseStat').textContent = state.gameOver ? '遊戲結束' : '建設階段';
@@ -158,12 +174,57 @@ function tradeTier(){
   return 0;
 }
 
+// 找出解鎖某建築的科技 / 文化節點（顯示用）
+function unlockNodeOf(buildingId){
+  for(const [kind, tree] of [['科技', TECH_TREE], ['文化', CULTURE_TREE]])
+    for(const id in tree) if((tree[id].effects || []).some(e => e.type === 'unlockBuilding' && e.target === buildingId)) return { kind, node: tree[id] };
+  return null;
+}
+// 進階交易區塊（點數兌換、股票）尚未開放時的說明：同樣是鎖頭 + 條件清單
+function tradeSectionLockedHtml(title, what, buildingIds){
+  const options = buildingIds.map(id => {
+    const node = unlockNodeOf(id);
+    const researched = !node || !!node.node.unlocked;
+    return (node ? `<li style="margin:4px 0">${researched ? '✅' : '⬜'} 在「${node.kind}」分頁研發 ${node.node.icon || ''} ${node.node.name}</li>` : '')
+      + `<li style="margin:4px 0">⬜ 在任一座城市建成一座 ${CARDS[id]?.emoji || ''} ${CARDS[id]?.name || id}</li>`;
+  }).join(buildingIds.length > 1 ? '<li style="margin:6px 0;color:var(--muted);font-size:11px;text-align:center">── 或 ──</li>' : '');
+  return `<div class="trade-section" style="text-align:center;opacity:.95"><h3>🔒 ${title}（尚未開放）</h3>
+    <p class="small" style="margin:0 0 8px;color:var(--muted)">${what}完成下面條件後開放：</p>
+    <ul style="list-style:none;padding:0;margin:0 auto;display:inline-block;text-align:left">${options}</ul>
+    </div>`;
+}
+// 交易尚未開放時的說明（和宗教分頁的鎖定畫面同樣樣式）
+function tradeLockedHtml(){
+  const market = CARDS.market, src = unlockNodeOf('market');
+  const step = (done, text) => `<li style="margin:4px 0">${done ? '✅' : '⬜'} ${text}</li>`;
+  const tierLine = (icon, ids, text) => {
+    const names = ids.map(id => {
+      const node = unlockNodeOf(id);
+      return `${CARDS[id]?.emoji || ''} ${CARDS[id]?.name || id}${node ? `<small style="color:var(--muted)">（${node.kind}「${node.node.name}」解鎖）</small>` : ''}`;
+    }).join(' 或 ');
+    return `<li style="margin:3px 0">${icon} 建成 ${names}：${text}</li>`;
+  };
+  return `<div style="text-align:center;padding:26px 12px"><div style="font-size:46px;line-height:1">🔒</div>
+    <h3 style="margin:10px 0 6px">交易尚未開放</h3>
+    <p class="small" style="margin:0 0 12px;color:var(--muted)">完成下面兩個條件後，就能在這裡交易卡牌與糧食。</p>
+    <ul style="list-style:none;padding:0;margin:0 auto;display:inline-block;text-align:left">
+      ${src ? step(!!src.node.unlocked, `在「${src.kind}」分頁研發 ${src.node.icon || ''} ${src.node.name}`) : ''}
+      ${step(false, `在任一座城市建成一座 ${market?.emoji || '🏪'} ${market?.name || '市場'}`)}
+    </ul>
+    <div style="margin:16px auto 0;max-width:520px;text-align:left;font-size:12px;color:var(--muted)"><b style="color:var(--text)">之後還能擴充：</b>
+      <ul style="margin:6px 0 0;padding-left:4px;list-style:none">
+        ${tierLine('🏪', ['market'], '卡牌交易、糧食買賣')}
+        ${tierLine('🏢', ['business_center'], '科技點／文化點兌換')}
+        ${tierLine('📈', ['mint', 'guild_hall'], '股票買賣')}
+      </ul></div></div>`;
+}
+
 function renderTradeTab(){
   const tier = tradeTier();
   $('tradeTierLabel').textContent = tier === 0 ? '🔒 尚未開放' : tier === 1 ? '🏪 市場' : tier === 2 ? '🏢 商務中心' : '📈 商業投資';
   $('tradeTierHint').textContent = tier === 0 ? '建造市場以開啟交易。' : tier === 1 ? '市場可交易卡牌與糧食；商務中心開放點數兌換。' : tier === 2 ? '商務中心已開放科技／文化點兌換；建造鑄幣所或行會會館可開放股票交易。' : '可兌換點數，並進行股票買賣。';
   const content = $('tradeContent');
-  if(tier === 0){ content.innerHTML = '<p>建造至少一座市場後，這裡會開放卡牌交易與糧食買賣。</p>'; return; }
+  if(tier === 0){ content.innerHTML = tradeLockedHtml(); return; }
   state.tradePrices ||= { foodBuy:7, foodSell:4, stockPrice:12, stockHistory:[12], shares:{ city:0 }, cardRefreshCost:5, cardOffers:makeCardOffers() };
   const prices = state.tradePrices;
   prices.stockHistory ||= [prices.stockPrice || 12];
@@ -178,8 +239,8 @@ function renderTradeTab(){
   }).join('');
   content.innerHTML = `<div class="trade-section"><div class="card-market-heading"><div><h3>建築卡商店</h3><p>每回合隨機販售五張卡牌，稀有度機率與抽手牌相同；刷新費每次增加 5 ◈，回合結束重置為 5 ◈。</p></div><button data-refresh-card-shop ${state.gameOver || state.gold < prices.cardRefreshCost ? 'disabled' : ''}>刷新商品 · ${prices.cardRefreshCost} ◈</button></div><div class="card-market-grid">${offers}</div></div>
     <div class="trade-section"><h3>糧食交易</h3><p>存糧：${Math.floor(activeCity().storedFood)} / ${activeCity().maxStoredFood}。每筆交易 5 糧食；買價 ${prices.foodBuy} ◈、賣價 ${prices.foodSell} ◈。買糧會推高買價並壓低賣價，賣糧則相反。</p><div class="action-row"><button data-trade="sell" ${activeCity().storedFood < 5 ? 'disabled' : ''}>出售 5 糧食 · +${prices.foodSell} ◈</button><button data-trade="buyFood" ${state.gold < prices.foodBuy || activeCity().storedFood + 5 > activeCity().maxStoredFood ? 'disabled' : ''}>購買 5 糧食 · −${prices.foodBuy} ◈</button></div></div>
-    ${tier >= 2 ? `<div class="trade-section"><h3>點數兌換</h3><div class="action-row"><button data-trade="tech" ${state.gold < 12 ? 'disabled' : ''}>購買 5 科技點 · −12 ◈</button><button data-trade="culture" ${state.gold < 12 ? 'disabled' : ''}>購買 5 文化點 · −12 ◈</button></div></div>` : '<div class="trade-section"><h3>進階交易</h3><p>升級市場為商務中心，即可用金幣購買科技點與文化點。</p></div>'}
-    ${tier >= 3 ? `<div class="trade-section"><h3>城市股票</h3><p>目前股價：${prices.stockPrice} ◈／股；每回合隨機變動 −5 至 +5 ◈。買入與賣出使用同一價格。持有 ${prices.shares.city || 0} 股。</p>${renderStockChart(prices.stockHistory)}<div class="action-row"><button data-trade="buyStock" ${state.gold < prices.stockPrice ? 'disabled' : ''}>買入 1 股 · −${prices.stockPrice} ◈</button><button data-trade="sellStock" ${!(prices.shares.city > 0) ? 'disabled' : ''}>賣出 1 股 · +${prices.stockPrice} ◈</button></div></div>` : ''}`;
+    ${tier >= 2 ? `<div class="trade-section"><h3>點數兌換</h3><div class="action-row"><button data-trade="tech" ${state.gold < 12 ? 'disabled' : ''}>購買 5 科技點 · −12 ◈</button><button data-trade="culture" ${state.gold < 12 ? 'disabled' : ''}>購買 5 文化點 · −12 ◈</button></div></div>` : tradeSectionLockedHtml('點數兌換', '用金幣購買科技點與文化點。', ['business_center'])}
+    ${tier >= 3 ? `<div class="trade-section"><h3>城市股票</h3><p>目前股價：${prices.stockPrice} ◈／股；每回合隨機變動 −5 至 +5 ◈。買入與賣出使用同一價格。持有 ${prices.shares.city || 0} 股。</p>${renderStockChart(prices.stockHistory)}<div class="action-row"><button data-trade="buyStock" ${state.gold < prices.stockPrice ? 'disabled' : ''}>買入 1 股 · −${prices.stockPrice} ◈</button><button data-trade="sellStock" ${!(prices.shares.city > 0) ? 'disabled' : ''}>賣出 1 股 · +${prices.stockPrice} ◈</button></div></div>` : tradeSectionLockedHtml('城市股票', '買賣城市股票，股價每回合隨機變動。', ['mint', 'guild_hall'])}`;
   content.querySelectorAll('[data-buy-card]').forEach(button => button.addEventListener('click', () => {
     if(state.hand.length >= HAND_LIMIT) return message('手牌已滿，無法購買卡牌。', true);
     const slot = Number(button.dataset.buyCard), id = prices.cardOffers[slot];
@@ -335,6 +396,12 @@ function onBoardCellContextMenu(cell, event){
 function onQueueConstruction(buildingId, cell){
   if(queueBuildingConstruction(buildingId, cell)) render();
 }
+
+// 生產面板：用金幣購買單位
+$('productionPanel')?.addEventListener('buyunit', event => {
+  const city = getCities().find(item => item.id === event.detail.cityId) || activeCity();
+  if(buyCityUnit(event.detail.unitType, city)) render();
+});
 
 function onQueueSettler(unitType){
   if(queueCityUnit(unitType, activeCity())) render();
@@ -802,6 +869,10 @@ $('endTurnBtn').addEventListener('click', () => {
   if(state.gameOver) showGameEnd();
   else { playSound('turn'); showTurnBanner(state.turn); checkRandomEvent(); } // 檢查隨機事件
   render();
+  // 叛亂與外敵：重要的事件跳出提示（入侵預告、佔領、摧毀、叛軍起事…）
+  const alerts = (state.lastEnemyEvents || []).filter(text => /^(⚠️|🚨|🔥|💥|💀|🌟)/.test(text));
+  alerts.slice(0, 3).forEach((text, i) => setTimeout(() => showToast(`<b>${text}</b>`, { icon: text.slice(0, 2), ms: 4500 }), 400 + i * 600));
+  state.lastEnemyEvents = [];
 });
 
 // 勝利目標分頁：文化勝利的「舉辦世界文化盛典」
@@ -813,6 +884,15 @@ $('victoryContainer').addEventListener('click', event => {
 // 商人：出發前設定任務（模式 + 目的地城市），路線自動規劃
 $('buildingInfoContent').addEventListener('click', event => {
   if(!state.selectedUnitId) return;
+  if(event.target.closest('[data-unit-upgrade]')){
+    const result = upgradeUnit(state.selectedUnitId);
+    if(result.error){ message(result.error, true); return; }
+    addLog(result.text);
+    playSound('coin');
+    render();
+    message(result.text, false, true);
+    return;
+  }
   const modeBtn = event.target.closest('[data-merchant-mode]');
   if(modeBtn){
     const result = setMerchantMode(state.selectedUnitId, modeBtn.dataset.merchantMode);

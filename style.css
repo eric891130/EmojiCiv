@@ -116,8 +116,16 @@ button:hover:not(:disabled){filter:brightness(1.14);transform:translateY(-1px)}b
 .tech-node.unlocked{border-color:var(--green);background:#173327}
 .tech-node.available{border-color:var(--gold);background:#2c2c20}
 .tech-node.locked{border-color:var(--line);opacity:0.6}
+.tree-era-band{box-sizing:border-box;border-top:1px dashed #ffffff22;pointer-events:none}
+.tree-era-band.even{background:#ffffff06}
+.tree-era-band.odd{background:#00000022}
+.tree-era-label{position:absolute;left:8px;top:4px;font-size:16px;font-weight:bold;color:#ffffff88;letter-spacing:1px;white-space:nowrap}
 .tech-icon{font-size:20px}
 .tech-name{font-weight:700;font-size:13px}
+/* 科技 / 文化樹會縮放到面板寬度，所以樹裡的字另外放大約 125%，縮放後才看得清楚 */
+.tech-tree-wrapper .tech-icon{font-size:25px}
+.tech-tree-wrapper .tech-name{font-size:17px}
+.tech-tree-wrapper .tech-node{gap:8px}
 
 /* ===== 快速鍵標示 ===== */
 kbd{display:inline-block;min-width:16px;padding:0 4px;margin-left:6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;background:#0f1a21;color:var(--muted);font:600 10px/15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;text-align:center;vertical-align:middle}
@@ -347,4 +355,51 @@ body{padding:0 92px}
 .civ-card small{color:var(--muted)}
 .civ-emoji{font-size:30px;line-height:1}
 .civ-line{font-size:12px;line-height:1.5;color:var(--muted)}
-.civ-random{align-items:center;justify-content:center;text-align:center}
+.civ-random{align-items:center;justify-content:center;text-align:center;grid-column:1/-1;justify-self:center;width:min(100%,260px)}
+/* ===== 叛亂與外敵 ===== */
+.cell .enemy-markers{position:absolute;right:2px;bottom:2px;display:flex;gap:1px;z-index:4;pointer-events:none}
+.cell .enemy-marker{position:relative;font-size:clamp(13px,2.1vw,20px);line-height:1;padding:1px 2px;border-radius:6px;background:#450a0acc;box-shadow:0 0 0 1.5px #ef4444;filter:drop-shadow(0 0 2px #000)}
+.cell .enemy-marker.enemy-rebel{box-shadow:0 0 0 1.5px #f97316}
+.cell .enemy-marker.enemy-invader{box-shadow:0 0 0 1.5px #a855f7}
+.cell .enemy-marker.enemy-camp{background:#1c1917dd}
+.cell.enemy-occupied{box-shadow:inset 0 0 0 2px #ef4444,inset 0 0 14px rgba(239,68,68,.55)}
+.cell.enemy-occupied .emoji{filter:sepia(.6) saturate(2) hue-rotate(-20deg)}
+.cell.attack-target{outline:2px solid #ef4444;outline-offset:-2px;animation:attackPulse 1s ease-in-out infinite}
+@keyframes attackPulse{50%{outline-color:#fca5a5}}
+.hp-bar{position:absolute;left:1px;right:1px;bottom:-3px;height:3px;border-radius:2px;background:#000a;overflow:hidden;display:block}
+.hp-bar::after{content:'';position:absolute;left:0;top:0;bottom:0;width:var(--hp);background:var(--hp-color)}
+.city-stability,.enemy-info{display:flex;flex-direction:column;gap:2px;margin:6px 0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-size:12px}
+.enemy-info{border-color:#ef444466;background:#450a0a33}
+/* ===== 偉人 ===== */
+.gp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.gp-card{display:flex;flex-direction:column;gap:5px;padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--gp-color);border-radius:10px;background:#101820}
+.gp-card small{color:var(--muted);line-height:1.4}
+.gp-title{display:flex;align-items:center;gap:8px}.gp-title small{margin-left:auto}
+.gp-emoji{font-size:22px}
+.gp-bar{height:8px;border-radius:4px;background:#0006;overflow:hidden}.gp-bar i{display:block;height:100%;background:var(--gp-color)}
+.gp-points{font-size:12px}
+.gp-roster{display:flex;flex-direction:column;gap:6px}
+.gp-person{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#101820}
+.gp-person div{display:flex;flex-direction:column;flex:1}.gp-person small{color:var(--muted)}
+.gp-history{margin-top:10px;font-size:12px;color:var(--muted)}.gp-history div{margin:3px 0}
+
+/* 建築區 */
+.cell .district-edge{position:absolute;z-index:2;pointer-events:none;border:0 dashed var(--district-color,#fff)}
+.cell .district-edge-n{left:2px;right:2px;top:2px;border-top-width:3px}
+.cell .district-edge-e{top:2px;bottom:2px;right:2px;border-right-width:3px}
+.cell .district-edge-s{left:2px;right:2px;bottom:2px;border-bottom-width:3px}
+.cell .district-edge-w{top:2px;bottom:2px;left:2px;border-left-width:3px}
+.city-districts{margin:6px 0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-size:12px}
+.city-districts ul{margin:4px 0;padding-left:16px}
+.city-districts li{margin:2px 0}
+.city-districts li.current{background:rgba(255,255,255,.06);border-radius:4px}
+.city-districts li small{display:block;color:var(--muted)}
+.city-districts details summary{cursor:pointer;color:var(--muted);font-size:11px;margin-top:4px}
+.district-tier{margin:14px 0 8px;font-size:14px;color:var(--muted)}
+.district-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}
+.district-card{border:1px solid var(--line);border-left:4px solid var(--district-color);border-radius:10px;padding:10px 12px;background:rgba(255,255,255,.02);font-size:12px}
+.district-card.active{background:color-mix(in srgb,var(--district-color) 12%,transparent)}
+.district-card-head{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:14px}
+.district-emoji{font-size:20px}
+.district-owned{margin-left:auto;font-size:11px;color:var(--district-color);font-weight:700}
+.district-need{color:var(--muted);margin-bottom:4px}

@@ -11,6 +11,7 @@
 // ============================================================================
 import { state } from './state.js';
 import { getCities } from './cities.js';
+import { CULTURE_TREE } from './config.js';
 
 const popOf = () => getCities().reduce((t, c) => t + (Number(c.currentPopulation) || 0), 0);
 const buildingTypes = () => new Set(state.board.filter(c => c.building).map(c => c.building)).size;
@@ -73,9 +74,19 @@ export const getAffix = id => AFFIXES.find(a => a.id === id) || null;
 
 export const MAX_RELIGION_LEVEL = 3;
 const ensure = () => (state.religion = state.religion && typeof state.religion === 'object' ? state.religion : { chosen: null, levels: {}, names: {} });
+// 宗教系統一開始是鎖著的：研發文化「宗教」並建成至少一座神殿後解鎖（之後永久開放，拆掉神殿也不會再鎖回去）
+export const RELIGION_UNLOCK = { cultureId: 'religion', buildingId: 'Temple' };
+export function religionUnlockStatus() {
+  const r = ensure();
+  const culture = !!CULTURE_TREE[RELIGION_UNLOCK.cultureId]?.unlocked;
+  const temple = (state.board || []).some(c => c.building === RELIGION_UNLOCK.buildingId);
+  if (!r.unlocked && (r.chosen || (culture && temple))) r.unlocked = true;
+  return { unlocked: !!r.unlocked, culture, temple };
+}
+export const religionUnlocked = () => religionUnlockStatus().unlocked;
 export const chosenReligion = () => getReligion(ensure().chosen)?.id || null;
 export function chooseReligion(id) {
-  if (!getReligion(id) || chosenReligion()) return false;
+  if (!getReligion(id) || chosenReligion() || !religionUnlocked()) return false;
   const r = ensure(); r.chosen = id; r.levels = r.levels || {}; r.levels[id] = 0; return true;
 }
 export const getReligion = id => RELIGIONS.find(r => r.id === id) || null;
@@ -170,6 +181,19 @@ function detailCard(rel) {
 export function renderReligionTab(onChanged) {
   const el = document.getElementById('religionContainer');
   if (!el || choosing) return;
+  const lock = religionUnlockStatus();
+  if (!lock.unlocked) {
+    const step = (done, text) => `<li style="margin:4px 0">${done ? '✅' : '⬜'} ${text}</li>`;
+    el.innerHTML = `<div style="text-align:center;padding:26px 12px"><div style="font-size:46px;line-height:1">🔒</div>
+      <h3 style="margin:10px 0 6px">宗教尚未開放</h3>
+      <p class="small" style="margin:0 0 12px;color:var(--muted)">完成下面兩個條件後，就能選擇城市要信奉的宗教。</p>
+      <ul style="list-style:none;padding:0;margin:0 auto;display:inline-block;text-align:left">
+        ${step(lock.culture, `在「文化」分頁研發 ${CULTURE_TREE[RELIGION_UNLOCK.cultureId]?.icon || '⛪'} ${CULTURE_TREE[RELIGION_UNLOCK.cultureId]?.name || '宗教'}`)}
+        ${step(lock.temple, '在任一座城市建成一座 ⛪ 神殿')}
+      </ul>
+      <p class="small" style="margin:12px 0 0;color:var(--muted)">目前信仰點：⛪ ${state.faith}（解鎖前也會累積）</p></div>`;
+    return;
+  }
   const chosen = chosenReligion();
   const header = `<p class="small" style="margin:0 0 10px">目前信仰點：<b style="color:var(--gold)">⛪ ${state.faith}</b>（每回合 +${state.perTurn?.faithPoints ?? 0}）。`;
   if (chosen) {
